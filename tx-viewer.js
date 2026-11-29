@@ -89,6 +89,7 @@
     const c = String(r.Category || '');
     let m = /^Transfer (from|to) (?:Instant )?Exchange \(([^)]+)\)/.exec(c); if (m) return {name: m[2].trim(), dir: m[1]};
     m = /^Instant Exchange (Swap|Payout) \(([^)]+)\)/.exec(c); if (m) return {name: m[2].trim(), dir: m[1] === 'Swap' ? 'to' : 'from'};
+    m = / — (from|to) (?:Instant )?Exchange \(([^)]+)\)$/.exec(c); if (m) return {name: m[2].trim(), dir: m[1]};
     m = /^Internal - (.+) payout$/.exec(c); if (m && !/swap|order/i.test(m[1])) return {name: m[1].trim(), dir: 'from'};
     return null;
   };

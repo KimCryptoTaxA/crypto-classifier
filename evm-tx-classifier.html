@@ -10,7 +10,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script src="classifier-chains.js?v=77"></script>
 <script src="excel-export.js?v=2"></script>
-<script src="tx-viewer.js?v=18"></script>
+<script src="tx-viewer.js?v=19"></script>
 <style>
 :root{--bg:#eef2f7;--view:#1f2a44;--viewInk:#fff;--xl:#1e7145;--xlInk:#fff;--danger:#c0262d;--dangerBg:#fdecec;--card:#fff;--ink:#17202b;--mute:#566170;--line:#d6dde6;--acc:#2f5bd3;--accInk:#fff;--warn:#b4561b;--bad:#b42318;--ok:#18794e;--chip:#e8edf4;color-scheme:light}
 :root[data-theme="dark"]{--bg:#121417;--view:#d6deee;--viewInk:#111827;--xl:#4ac08a;--xlInk:#0c0e10;--danger:#ff7b72;--dangerBg:rgba(255,123,114,.14);--card:#1b1e22;--ink:#e7e9ec;--mute:#9aa3ad;--line:#2d3238;--acc:#6f93ff;--accInk:#0c0e10;--warn:#f0a35e;--bad:#ff7b72;--ok:#4ac08a;--chip:#252a30;color-scheme:dark}
@@ -868,10 +868,11 @@ function classify(b, ctx) {
   const plain = !m || /^transfer|^send|^0x$|^0xa9059cbb|^0x$/.test(m);
   if (fIn.length) {
     fIn.forEach(l => {
+      const exSfx = l.cpEx ? ` — from ${l.cpEx.instant ? 'Instant ' : ''}Exchange (${l.cpEx.name})` : '', exFrom = l.cpEx ? `${l.cpEx.full} (${short(l.cp)}, an exchange named by the explorer)` : short(l.cp);
       if (!init && b.possibleSpam)
-        add('Airdrop', 'Possible Spam (review)', l, null, '', `POSSIBLE SPAM – ${b.possibleSpam}. Received ${legStr(l)} from ${short(l.cp)}. Check before importing.`);
+        add('Airdrop', 'Possible Spam (review)' + exSfx, l, null, '', `POSSIBLE SPAM – ${b.possibleSpam}. Received ${legStr(l)} from ${exFrom}. Check before importing.`);
       else if (!init && l.kind !== 'native' && l.priced === false && !ctx.usedTokens.has(l.token))
-        add('Airdrop', 'Possible Spam (review)', l, null, '', `POSSIBLE SPAM – unsolicited token ${legStr(l)} from ${short(l.cp)}; it has no market price on the explorer and you never moved it. Check before importing. ${mtxt}.`);
+        add('Airdrop', 'Possible Spam (review)' + exSfx, l, null, '', `POSSIBLE SPAM – ${l.cpEx ? 'token' : 'unsolicited token'} ${legStr(l)} from ${exFrom}; it has no market price on the explorer and you never moved it. Check before importing. ${mtxt}.`);
       else if (l.fromZero && !init) add('Airdrop', 'Airdrop (Received)', l, null, '', `Tokens minted directly to your wallet${proto}: ${legStr(l)}. Likely an airdrop. ${mtxt}.`);
       else if (!plain && init) add('Deposit', 'DeFi - Contract Withdrawal', l, null, b.to, `Received ${legStr(l)} from contract${proto}. ${mtxt}.`);
       else if (ctx.ownAddrs?.has(l.cp)) add('Deposit', 'Transfer (Own Wallets)', l, null, '', `Received ${legStr(l)} from your own wallet ${ctx.ownAddrs.get(l.cp)} (${short(l.cp)}). ${mtxt}.`);
@@ -1172,13 +1173,15 @@ function pairXfer(x, hits) {
 async function labelPass(hits) {
   const LABELABLE = new Set(['Transfer In', 'Transfer Out', 'DeFi - Contract Deposit', 'DeFi - Contract Withdrawal', 'Transfer Out (not signed by you)']);
   const by = new Map();
-  for (const r of RESULT) if (r._fam === 'evm' && /^0x[0-9a-f]{40}$/.test(r._cp) && LABELABLE.has(r.Category)) { const cid = chainIdOf(r.Chain); if (!cid) continue; if (!by.has(cid)) by.set(cid, new Set()); by.get(cid).add(r._cp); }
+  for (const r of RESULT) if (r._fam === 'evm' && /^0x[0-9a-f]{40}$/.test(r._cp) && (LABELABLE.has(r.Category) || r.Category === 'Possible Spam (review)')) { const cid = chainIdOf(r.Chain); if (!cid) continue; if (!by.has(cid)) by.set(cid, new Set()); by.get(cid).add(r._cp); }
   if (!by.size) return;
   log(`▶ Exchange labels: looking up ${[...by.values()].reduce((n, s) => n + s.size, 0)} counterparties…`);
   const L = await lookupLabels(by); let n = 0;
   const sends = RESULT.filter(r => r.Type === 'Withdrawal' && LABELABLE.has(r.Category) && !r._internal).sort((a, b) => b._ts - a._ts);
   for (const r of [...RESULT].sort((a, b) => a._ts - b._ts)) {
-    const lab = L.get(r._cp); if (!lab || !LABELABLE.has(r.Category)) continue; n++; hits.add(r);
+    const lab = L.get(r._cp); if (!lab) continue;
+    if (r.Category === 'Possible Spam (review)') { r.Category += ` — from ${lab.instant ? 'Instant ' : ''}Exchange (${lab.name})`; r.Comments = `From ${lab.full} (an exchange). ` + r.Comments; n++; hits.add(r); continue; }
+    if (!LABELABLE.has(r.Category)) continue; n++; hits.add(r);
     if (lab.instant && r.Type === 'Deposit') {
       const sale = sends.find(s => !s._paired && s._ts <= r._ts && s._ts >= r._ts - 3 * 3600e3 && symKey(s['Sell Currency']) !== symKey(r['Buy Currency']));
       if (sale) {
@@ -1228,7 +1231,10 @@ async function enrich(opt) {
     const ns = (notes.get(hkey(r['Transaction Hash'])) || []).filter(n => !n.apply && !(n.xfer && r._xfer)); if (!ns.length) continue; if (!hits.has(r)) hit++;
     for (const n of ns) {
       if (!r.Comments.includes(n.comment)) r.Comments += ' ' + n.comment;
-      if (n.cat && (GENERIC.has(r.Category) || (n.trash && r.Category !== 'Scam/Spam')) && !(r.Category === 'DeFi - Swap' && /Bridge/.test(n.cat) === false)) r.Category = n.cat;
+      if (n.cat && (GENERIC.has(r.Category) || (n.trash && r.Category !== 'Scam/Spam' && !/^Possible Spam/.test(r.Category))) && !(r.Category === 'DeFi - Swap' && /Bridge/.test(n.cat) === false)) {
+        const ex = n.trash && /(from|to) (Instant )?Exchange \(([^)]+)\)/.exec(r.Category);
+        r.Category = n.cat + (ex ? ` — ${ex[1]} ${ex[2] || ''}Exchange (${ex[3]})` : '');
+      }
     }
   }
   log(`Explorers matched ${hit} row(s).`, 'g');
