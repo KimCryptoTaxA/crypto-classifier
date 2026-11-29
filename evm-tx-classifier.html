@@ -396,6 +396,20 @@ async function helperUp() {
 }
 const NO_HELPER = 'The Blockscout PRO key only works when the app is opened through the helper: run "python3 start-classifier.py" and use the page it opens.';
 const bsKeyVal = () => ($('bsKey')?.value || '').trim();
+// Blockscout puts address tags (e.g. "Binance: Hot Wallet" + generic "exchange") on every from/to in its lists.
+// Same rules as the helper's label lookup, so exchange names work without the helper.
+function bsExLabel(o) {
+  const tags = o?.metadata?.tags || []; if (!tags.length) return null;
+  const gen = tags.filter(t => t.tagType === 'generic').map(t => t.slug || lc(t.name));
+  if (gen.some(g => /^(dex|router|bridge|burn|miner)$/.test(g))) return null;
+  if (tags.some(t => /scam|phish|malicious|exploit|hack/i.test(`${t.slug} ${t.name}`))) return null;
+  const instant = INSTANT_RX.test(tags.map(t => t.name).join(' '));
+  if (!instant && !gen.some(g => /^(exchange|hot-wallet|cex)$/.test(g))) return null;
+  const proto = tags.find(t => t.tagType === 'protocol')?.name, nm = tags.find(t => t.tagType === 'name')?.name || '';
+  const raw = (proto || nm.split(':')[0].replace(/\s+\d+$/, '')).trim(); if (!raw) return null;
+  const known = instant ? null : cexOf(raw) || cexOf(nm);
+  return {name: known?.name || raw, full: nm || raw, instant};
+}
 async function fetchBlockscout(chain, addr, opt, usePro) {
   const key = bsKeyVal(), pro = !!(usePro && key && chain.chainid && HELPER);
   const base = pro ? `${PRO}/${chain.chainid}` : chain.url.replace(/\/$/, ''), a = lc(addr), map = new Map();
@@ -416,8 +430,10 @@ async function fetchBlockscout(chain, addr, opt, usePro) {
     }
     return out;
   };
+  const exTags = new Map(); const noteTags = (...os) => os.forEach(o => { const h = lc(o?.hash); if (h && h !== a && !exTags.has(h)) { const x = bsExLabel(o); if (x) exTags.set(h, x); } });
   const txs = await paged('transactions');
   for (const t of txs) {
+    noteTags(t.from, t.to);
     if (!t.timestamp) continue; // pending
     const b = bucket(map, t.hash);
     b.ts = new Date(t.timestamp); b.from = lc(t.from?.hash); b.to = lc(t.to?.hash || t.created_contract?.hash);
@@ -440,6 +456,7 @@ async function fetchBlockscout(chain, addr, opt, usePro) {
     const b = bucket(map, h);
     if (!b.ts && t.timestamp) b.ts = new Date(t.timestamp);
     if (!b.method) b.method = t.method || '';
+    noteTags(t.from, t.to);
     const f = lc(t.from?.hash), to = lc(t.to?.hash); if (f === to) continue;
     const dir = f === a ? 'out' : to === a ? 'in' : null; if (!dir) continue;
     const tk = t.token || {}, kind = tk.type || 'ERC-20', tot = t.total || {};
@@ -482,6 +499,7 @@ async function fetchBlockscout(chain, addr, opt, usePro) {
     if (f === a) b.legs.push(natLeg(chain, 'out', units(v, 18), to));
     else if (to === a) b.legs.push(natLeg(chain, 'in', units(v, 18), f));
   }
+  for (const b of map.values()) for (const l of b.legs) { const x = exTags.get(lc(l.cp)); if (x) { l.cpName = l.cpName || x.full; l.cpEx = {name: x.name, full: x.full, instant: x.instant}; } }
   return trimToCutoff([...map.values()].filter(b => b.ts), cutoff);
 }
 function trimToCutoff(list, cutoff) {
