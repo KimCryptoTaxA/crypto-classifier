@@ -117,7 +117,7 @@
 .txv-mat tr.tot td{position:sticky;bottom:0;background:var(--thBg);z-index:1}
 .txv-toth{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .txv-toth button.link{margin-left:auto;text-transform:none;letter-spacing:0;font-size:13px}
-.txv-filters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;align-items:end}
+.txv-filters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;align-items:end}
 .txv-filters>div{min-width:0}
 .txv-filters .txv-q{grid-column:span 2}
 @media (max-width:1100px){.txv-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.txv-filters .txv-q{grid-column:1/-1}}
@@ -215,7 +215,7 @@
     const name = `crypto-transactions-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${suffix ? '-' + suffix : ''}.xlsx`;
     const plain = rows.map(r => { const o = {}; cols.forEach(c => o[c] = r[c]); return o; });
     if (window.ExcelJS && window.exportClassifierWorkbook) return window.exportClassifierWorkbook(plain, cols, wallets || [], name);
-    if (window.XLSX) { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(plain, {header: cols}), 'Transactions'); return XLSX.writeFile(wb, name); }
+    if (window.XLSX) { const wb = XLSX.utils.book_new(); const ws = XLSX.utils.json_to_sheet(plain, {header: cols}); if (window.classifierSheetDates) classifierSheetDates(ws, cols); XLSX.utils.book_append_sheet(wb, ws, 'Transactions'); return XLSX.writeFile(wb, name); }
     alert('The Excel library did not load (offline?). Reload the page when online and try again.');
   }
 
@@ -300,13 +300,15 @@
     if (!rows || !rows.length) return openEmpty({closable});
     const G = GROUPS();
     // pre-compute search text, day and group once
-    const data = rows.map(r => ({r, hay: SEARCH_COLS.map(c => r[c] ?? '').join(' ').toLowerCase(), day: isoKey(r.Date), h: String(r['Transaction Hash'] || '').trim().toLowerCase(), g: groupOf(r), ex: exchangeOf(r)}));
+    const data = rows.map(r => ({r, hay: SEARCH_COLS.map(c => r[c] ?? '').join(' ').toLowerCase(), day: isoKey(r.Date), h: String(r['Transaction Hash'] || '').trim().toLowerCase(), g: groupOf(r), ex: exchangeOf(r), cur: [r['Buy Currency'], r['Sell Currency'], r['Fee Currency']].filter(v => v !== '' && v != null).map(v => String(v).toLowerCase())}));
+    const curSet = new Set(data.flatMap(x => x.cur));
     const hashN = {}; data.forEach(x => { if (x.h) hashN[x.h] = (hashN[x.h] || 0) + 1; });
     const dupRows = data.filter(x => x.h && hashN[x.h] > 1).length, dupHashes = Object.values(hashN).filter(n => n > 1).length;
     const uniq = f => [...new Set(data.flatMap(f).filter(v => v !== '' && v != null).map(String))].sort((a, b) => a.localeCompare(b));
     const lists = {
       type: uniq(x => [x.r.Type]), cat: uniq(x => [x.r.Category]), wal: uniq(x => [x.r['Exchange/Wallet Name']]),
       cur: uniq(x => [x.r['Buy Currency'], x.r['Sell Currency'], x.r['Fee Currency']]),
+      chain: uniq(x => [x.r.Chain]),
     };
     const days = data.map(x => x.day.slice(0, 10)).filter(Boolean).sort();
     const exCount = {}; data.forEach(x => { if (!x.ex) return; const e = exCount[x.ex.name] = exCount[x.ex.name] || {to: 0, from: 0}; e[x.ex.dir]++; });
@@ -315,6 +317,8 @@
     const exOpts = '<option value="">All rows</option>' + (exNames.length
       ? exLine('*|', 'Any exchange', exAll.to + exAll.from) + exNames.map(n => exLine(n + '|', n, exCount[n].to + exCount[n].from)).join('')
       : '<option value="" disabled>No exchange transfers found</option>');
+    const chainN = {}; data.forEach(x => { const c = x.r.Chain; if (c) chainN[c] = (chainN[c] || 0) + 1; });
+    const chainOpts = '<option value="">All blockchains</option>' + lists.chain.map(c => `<option value="${esc(c)}">${esc(c)} (${chainN[c].toLocaleString()})</option>`).join('');
     const opt = (arr, all) => `<option value="">${all}</option>` + arr.map(v => `<option>${esc(v)}</option>`).join('');
 
     const back = document.createElement('div'); back.className = 'txv-back';
@@ -331,7 +335,8 @@
       <div><label for="txv-type">Type</label><select id="txv-type">${opt(lists.type, 'All types')}</select></div>
       <div><label for="txv-cat">Category</label><select id="txv-cat">${opt(lists.cat, 'All categories')}</select></div>
       <div><label for="txv-wal">Exchange/Wallet</label><select id="txv-wal">${opt(lists.wal, 'All wallets')}</select></div>
-      <div><label for="txv-cur">Currency</label><select id="txv-cur">${opt(lists.cur, 'All currencies')}</select></div>
+      <div><label for="txv-chain">Blockchain</label><select id="txv-chain">${chainOpts}</select></div>
+      <div><label for="txv-cur">Currency</label><input id="txv-cur" type="search" list="txv-curlist" placeholder="Type e.g. ETH, USDC…" autocomplete="off" title="Type a currency. Pick one from the list for an exact match, or type part of a name (e.g. USD finds USDC, USDT…)"><datalist id="txv-curlist">${lists.cur.map(v => `<option value="${esc(v)}">`).join('')}</datalist></div>
       <div><label for="txv-grp">Group</label><select id="txv-grp">${opt(G, 'All groups')}</select></div>
       <div><label for="txv-ex">Exchange transfers</label><select id="txv-ex" ${exNames.length ? '' : 'title="No transfers to or from a known exchange were found"'}>${exOpts}</select></div>
       <div><label for="txv-from">Date &amp; time from</label><div class="txv-dtf"><input id="txv-from" type="text" inputmode="numeric" placeholder="MM/DD/YYYY HH:MM:SS" autocomplete="off" title="Click the calendar, or type e.g. 08/03/2025 11:47:10 (time is optional)"><button type="button" class="txv-cal" data-for="from" aria-label="Choose date and time from">${CAL_ICON}</button></div></div>
@@ -349,12 +354,13 @@
   </div></div>`;
     (mount || document.body).appendChild(back);
     const q = id => back.querySelector('#txv-' + id);
-    const F = {q: q('q'), type: q('type'), cat: q('cat'), wal: q('wal'), cur: q('cur'), grp: q('grp'), ex: q('ex'), from: q('from'), to: q('to')};
+    const F = {q: q('q'), type: q('type'), cat: q('cat'), wal: q('wal'), chain: q('chain'), cur: q('cur'), grp: q('grp'), ex: q('ex'), from: q('from'), to: q('to')};
     let shown = PAGE, current = data, dupOnly = false;
 
     function filter() {
       const words = F.q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      const exSel = F.ex.value, t = F.type.value, c = F.cat.value, w = F.wal.value, cu = F.cur.value, g = F.grp.value;
+      const exSel = F.ex.value, t = F.type.value, c = F.cat.value, w = F.wal.value, ch = F.chain.value, g = F.grp.value;
+      const cuQ = F.cur.value.trim().toLowerCase(), cuExact = cuQ && curSet.has(cuQ);
       let from = parseField(F.from.value, false), to = parseField(F.to.value, true);
       F.from.classList.toggle('bad', from === null); F.to.classList.toggle('bad', to === null); from = from || ''; to = to || '';
       if (from && to && from > to) [from, to] = [to, from];
@@ -364,7 +370,8 @@
         if (t && r.Type !== t) return false;
         if (c && r.Category !== c) return false;
         if (w && r['Exchange/Wallet Name'] !== w) return false;
-        if (cu && r['Buy Currency'] !== cu && r['Sell Currency'] !== cu && r['Fee Currency'] !== cu) return false;
+        if (ch && r.Chain !== ch) return false;
+        if (cuQ && !x.cur.some(v => cuExact ? v === cuQ : v.includes(cuQ))) return false;
         if (g && x.g !== g) return false;
         if (exSel) { if (!x.ex) return false; const [en, ed] = exSel.split('|'); if (en !== '*' && x.ex.name !== en) return false; if (ed && x.ex.dir !== ed) return false; }
         if (from && (!x.day || x.day < from)) return false;
@@ -420,7 +427,8 @@
     }
 
     let timer; F.q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 80); });
-    ['type', 'cat', 'wal', 'cur', 'grp', 'ex'].forEach(k => F[k].addEventListener('change', update));
+    ['type', 'cat', 'wal', 'chain', 'grp', 'ex'].forEach(k => F[k].addEventListener('change', update));
+    let curTimer; F.cur.addEventListener('input', () => { clearTimeout(curTimer); curTimer = setTimeout(update, 120); });
     const years = days.map(x => +x.slice(0, 4)), nowY = new Date().getFullYear();
     let dtTimer;
     const showPick = k => openPicker(F[k], F[k].parentElement, {end: k === 'to', minYear: years[0] || nowY, maxYear: years[years.length - 1] || nowY,

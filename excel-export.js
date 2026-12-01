@@ -11,6 +11,9 @@
   const GROUPS = ['Transfers', 'DeFi & Swaps', 'Bridges', 'Staking', 'NFTs', 'Spam', 'Fees & other'];
   const COLORS = {head: 'FF0F766E', headFont: 'FFFFFFFF', input: 'FFFFF7CC', inputBorder: 'FFE0B400', band: 'FFF1F5F9', total: 'FFE6F4F1', spam: 'FFFDE2E2', note: 'FF52606D'};
 
+  const DATE_FMT = 'mm/dd/yyyy hh:mm:ss';
+  const toXlDateOf = v => { const m = /^(\d{2})-(\d{2})-(\d{4}) (\d{2}):(\d{2}):(\d{2})$/.exec(String(v || '').trim()); return m ? new Date(Date.UTC(+m[3], +m[1] - 1, +m[2], +m[4], +m[5], +m[6])) : v; };
+
   function groupOf(r) {
     const t = String(r.Type || ''), c = String(r.Category || '');
     if (/Scam\/Spam|poisoning|scam address/i.test(c)) return 'Spam';
@@ -35,9 +38,9 @@
     tx.columns = COLS.map(c => ({header: c, key: c, width: {Comments: 90, 'Transaction Hash': 68, 'Liquidity Pool Address': 44, 'Wallet Address': 44, 'Explorer Link': 50, Date: 20, Category: 26, Type: 14}[c] || 15}));
     // Date: a real Excel date (shown as MM-DD-YYYY HH:MM:SS) so Excel's filter groups by year / month / day.
     // Built with Date.UTC from the text, because ExcelJS stores dates as UTC: the cell shows exactly the same time.
-    const toXlDate = v => { const m = /^(\d{2})-(\d{2})-(\d{4}) (\d{2}):(\d{2}):(\d{2})$/.exec(String(v || '').trim()); return m ? new Date(Date.UTC(+m[3], +m[1] - 1, +m[2], +m[4], +m[5], +m[6])) : v; };
+    const toXlDate = toXlDateOf;
     rows.forEach(r => tx.addRow(COLS.map(c => c === 'Date' ? toXlDate(r[c] ?? '') : (r[c] ?? ''))));
-    if (COLS.includes('Date')) tx.getColumn(COLS.indexOf('Date') + 1).numFmt = 'mm-dd-yyyy hh:mm:ss';
+    if (COLS.includes('Date')) tx.getColumn(COLS.indexOf('Date') + 1).numFmt = DATE_FMT;
     tx.getRow(1).eachCell(headStyle);
     tx.autoFilter = {from: 'A1', to: `${colLetter(COLS.length)}1`};
     const catCol = COLS.indexOf('Category') + 1;
@@ -94,6 +97,17 @@
     return buf;
   }
 
+  // Plain (SheetJS) backup export: turn the Date column's "MM-DD-YYYY HH:MM:SS" text into real Excel dates too.
+  function sheetDates(ws, cols) {
+    const ci = cols.indexOf('Date'); if (ci < 0 || !ws['!ref'] || !window.XLSX) return ws;
+    const rg = XLSX.utils.decode_range(ws['!ref']);
+    for (let r = rg.s.r + 1; r <= rg.e.r; r++) {
+      const c = ws[XLSX.utils.encode_cell({r, c: ci})]; if (!c) continue;
+      const d = toXlDateOf(c.v); if (d instanceof Date) { c.t = 'n'; c.v = d.getTime() / 86400000 + 25569; c.z = DATE_FMT; delete c.w; }
+    }
+    return ws;
+  }
+  window.classifierSheetDates = sheetDates;
   window.buildClassifierWorkbook = buildWorkbook;
   window.exportClassifierWorkbook = exportClassifierWorkbook;
   window.classifierGroupOf = groupOf;
