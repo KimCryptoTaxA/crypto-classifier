@@ -88,5 +88,55 @@
     });
   };
 
+  /* After ② Fetch & classify: send each wallet's counts back to the web app (only when connected to it).
+   * Per address and chain: transactions (unique hashes in the date range), DeFi and NFT transactions, years with
+   * activity, first and last date, page-limit and error flags. Never sends API keys or transaction details. */
+  function walletCounts() {
+    var res = typeof RESULT !== 'undefined' ? RESULT : [], wal = typeof WALLETS !== 'undefined' ? WALLETS : [];
+    var logText = (document.getElementById('log') || {}).textContent || '';
+    var segs = logText.split('▶ ');
+    var by = {};
+    res.forEach(function (r) {
+      var k = r['Exchange/Wallet Name'];
+      var e = by[k] || (by[k] = { tx: {}, defi: {}, nft: {}, ts: [] });
+      var h = r['Transaction Hash'] || ('row' + Math.random());
+      e.tx[h] = 1;
+      if (/^DeFi/i.test(r['Category'] || '')) e.defi[h] = 1;
+      if (/^NFT/i.test(r['Category'] || '')) e.nft[h] = 1;
+      if (r._ts) e.ts.push(+r._ts);
+    });
+    return wal.map(function (w) {
+      var e = by[w.wallet] || { tx: {}, defi: {}, nft: {}, ts: [] };
+      var ys = {}; e.ts.forEach(function (t) { ys[new Date(t).getUTCFullYear()] = 1; });
+      var seg = segs.filter(function (x) { return x.indexOf(w.wallet + ' ') === 0; }).pop() || '';
+      var first = e.ts.length ? new Date(Math.min.apply(null, e.ts)).toISOString().slice(0, 10) : '';
+      var last = e.ts.length ? new Date(Math.max.apply(null, e.ts)).toISOString().slice(0, 10) : '';
+      return { address: w.addr, chain: w.chain, code: String(w.wallet || '').split('_')[0], wallet: w.wallet,
+        txns: Object.keys(e.tx).length, defi: Object.keys(e.defi).length, nft: Object.keys(e.nft).length,
+        years: Object.keys(ys).sort().join(', '), from: first, to: last,
+        partial: /Page limit reached/i.test(seg), error: /^Error/i.test(w.note || ''), note: String(w.note || '').slice(0, 200) };
+    });
+  }
+  function hookSaveLast() {
+    if (typeof window.saveLast !== 'function' || window.saveLast._cvd) return setTimeout(hookSaveLast, 300);
+    var orig = window.saveLast;
+    var wrapped = function () {
+      var out = orig.apply(this, arguments);
+      try {
+        if (parentOrigin) {
+          var results = walletCounts();
+          if (results.length) {
+            window.parent.postMessage({ cvd: 1, type: 'counts', results: results }, parentOrigin);
+            note('Counts sent to the Crypto Validation Database for ' + results.length + ' wallet(s). Check them on the client page.');
+          }
+        }
+      } catch (e) { /* never break the classifier */ }
+      return out;
+    };
+    wrapped._cvd = true;
+    window.saveLast = wrapped;
+  }
+  hookSaveLast();
+
   window.parent.postMessage({ cvd: 1, type: 'hello' }, '*');
 })();
