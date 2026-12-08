@@ -210,6 +210,9 @@
 .tp-foot{display:flex;gap:8px;justify-content:space-between;margin-top:10px;padding-top:8px;border-top:1px solid var(--line,#dde1e6)}
 .tp-foot button{border:1px solid var(--line,#dde1e6);background:transparent;border-radius:7px;padding:6px 14px}
 .tp-foot .tp-done{font-weight:700;background:var(--acc,#2f5bd3);border-color:var(--acc,#2f5bd3);color:var(--accInk,#fff)!important;margin-left:auto}
+.txv-incl{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:500;color:var(--ink);cursor:pointer;margin-right:4px}
+.txv-incl input{width:16px;height:16px;accent-color:var(--acc)}
+.txv-notice{margin:0 0 10px;padding:8px 10px;border-radius:7px;background:var(--rxBg);color:var(--ink);font-size:13px}
 .txv-empty{padding:24px;text-align:center;color:var(--mute,#5d6570)}
 .txv-hint{color:var(--mute,#5d6570);font-size:12px}
 `;
@@ -247,12 +250,32 @@
     return {rows, cols, wallets};
   }
   // Wire an "Upload previous data" button (+ optional drop area) inside the window
-  function wireUpload(root, closable, dropEl) {
+  // Rows already in the window + rows from an uploaded file. Exact duplicates (every column the same) are kept once.
+  const rowKey = (r, cols) => cols.map(c => { const v = r[c]; return typeof v === 'number' ? String(+v.toPrecision(12)) : String(v ?? '').trim(); }).join('\u0001');
+  function mergeRows(base, add) {
+    const cols = base.cols, seen = new Set(base.rows.map(r => rowKey(r, cols)));
+    let dup = 0; const rows = base.rows.slice();
+    add.rows.forEach(r => { const o = {}; cols.forEach(c => o[c] = r[c] ?? ''); const k = rowKey(o, cols); if (seen.has(k)) { dup++; return; } seen.add(k); rows.push(o); });
+    const wk = w => [w.wallet, w.chain, String(w.addr || '').toLowerCase()].join('|'), wseen = new Set((base.wallets || []).map(wk));
+    const wallets = (base.wallets || []).concat((add.wallets || []).filter(w => !wseen.has(wk(w)) && wseen.add(wk(w))));
+    return {rows, cols, wallets, dup};
+  }
+  const srcLabel = s => s.map(x => x === 'fetch' ? 'fetched' : x).join(' + ');
+  function wireUpload(root, closable, dropEl, base = null) {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xlsx,.xls'; inp.hidden = true; root.appendChild(inp);
     const msg = root.querySelector('.txv-upmsg');
     const load = async f => {
       if (!f) return; if (msg) { msg.textContent = 'Reading ' + f.name + '…'; msg.classList.remove('bad'); }
-      try { const d = await readClassifierExcel(f); openTxViewer({...d, title: `${f.name} — ${d.rows.length.toLocaleString()} rows`, closable}); }
+      try {
+        const d = await readClassifierExcel(f);
+        const incl = base && base.rows.length && root.querySelector('#txv-incl')?.checked;
+        if (incl) {
+          const m = mergeRows(base, d), sources = [...base.sources, f.name];
+          openTxViewer({rows: m.rows, cols: m.cols, wallets: m.wallets, sources, closable,
+            title: `${srcLabel(sources)} — ${m.rows.length.toLocaleString()} rows`,
+            notice: `Added ${(d.rows.length - m.dup).toLocaleString()} rows from ${f.name} to the ${base.rows.length.toLocaleString()} already here${m.dup ? ` (${m.dup.toLocaleString()} rows were already here, so they were skipped)` : ''}.`});
+        } else openTxViewer({...d, sources: [f.name], title: `${f.name} — ${d.rows.length.toLocaleString()} rows`, closable});
+      }
       catch (e) { if (msg) { msg.textContent = `Could not read "${f.name}": ${e.message}`; msg.classList.add('bad'); } else alert(`Could not read "${f.name}": ${e.message}`); }
     };
     inp.onchange = () => { const f = inp.files[0]; inp.value = ''; load(f); };
@@ -383,7 +406,9 @@
   }
   window.resizableCols = resizableCols; window.cellTips = cellTips;
 
-  function openTxViewer({rows, cols, wallets = [], title = 'Transactions', closable = true, mount = null}) {
+  function openTxViewer({rows, cols, wallets = [], title = 'Transactions', closable = true, mount = null, sources = null, notice = ''}) {
+    sources = sources || ['fetch'];
+    let inclOn = true; try { inclOn = localStorage.getItem('cls_inclfetch') !== '0'; } catch {}
     injectCss();
     document.querySelector('.txv-back')?.remove(); document.querySelector('.txv-tip')?.remove(); document.body.style.overflow = '';
     if (!rows || !rows.length) return openEmpty({closable});
@@ -414,6 +439,7 @@
     back.innerHTML = `<div class="txv" role="dialog" aria-modal="true" aria-labelledby="txv-title">
   <div class="txv-head"><h2 id="txv-title">${esc(title)}</h2>
     <button class="sec" data-upload title="Open an Excel file from a previous fetch in this window (read in this browser only)">Upload previous data</button>
+    <label class="txv-incl" title="Ticked: the uploaded file is added to the transactions in this window (rows that are already here are skipped). Unticked: the file replaces them."><input type="checkbox" id="txv-incl"${inclOn ? ' checked' : ''}> ${sources.length === 1 && sources[0] === 'fetch' ? `Include the fetched transactions (${rows.length.toLocaleString()})` : `Keep the ${rows.length.toLocaleString()} rows already here`} when uploading</label>
     <button class="sec" data-dl="all">Download all results (${rows.length.toLocaleString()})</button>
     <button data-dl="some">Download these results</button>
     <div class="themesw txv-theme" role="group" aria-label="Colour theme"></div>
@@ -556,7 +582,9 @@
       b.textContent = old; b.disabled = false; if (!all) update();
     });
     const close = closeHandlers(back, closable);
-    wireUpload(back, closable, null);
+    wireUpload(back, closable, null, {rows: rows.map(r => { const o = {}; cols.forEach(c => o[c] = r[c]); return o; }), cols, wallets, sources});
+    q('incl').onchange = () => { try { localStorage.setItem('cls_inclfetch', q('incl').checked ? '1' : '0'); } catch {} };
+    if (notice) { const n = document.createElement('p'); n.className = 'txv-hint txv-notice'; n.setAttribute('role', 'status'); n.textContent = notice; q('body').prepend(n); }
     if (window.mountThemeSwitch) mountThemeSwitch(back.querySelector('.txv-theme'));
     update(); F.q.focus();
     return {close, element: back};
