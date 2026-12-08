@@ -6,7 +6,7 @@
 <title>Crypto Transaction Classifier</title>
 <script>try{document.documentElement.dataset.theme=localStorage.getItem("cls_theme")||"light"}catch(e){document.documentElement.dataset.theme="light"}</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="webapp-bridge.js?v=4"></script>
+<script src="webapp-bridge.js?v=5"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script src="classifier-chains.js?v=77"></script>
 <script src="excel-export.js?v=3"></script>
@@ -76,6 +76,7 @@ a.btnlink{display:inline-flex;align-items:center;font-weight:600;padding:9px 16p
 dialog.ask ul{margin:8px 0 12px;padding-left:20px;color:var(--mute)}
 dialog.ask .btns{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:14px}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}
+.actions .check.keep{margin:0;padding:0 6px;font-size:13.5px;cursor:pointer}
 #log{font-family:ui-monospace,Menlo,monospace;font-size:12px;max-height:200px;overflow:auto;white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px;margin:0}
 .e{color:var(--bad)}.w{color:var(--warn)}.g{color:var(--ok)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
@@ -241,6 +242,7 @@ details.guide>summary:focus-visible{outline:2px solid var(--acc);outline-offset:
 <div class="actions">
   <button id="scan">① Scan: where are these wallets active?</button>
   <button id="run" disabled>② Fetch &amp; classify ticked</button>
+  <label class="check keep" title="On: the new fetch is added to the results already on screen (a wallet fetched again replaces its old rows). Off: the new fetch replaces everything."><input type="checkbox" id="keepPrev"> Keep previous results (add this fetch to them)</label>
   <button id="stop" class="sec" disabled>Stop</button>
   <button id="refresh" class="sec" title="Scan and fetch the same wallet addresses again">↻ Refresh data</button>
   <button id="view" class="view" title="Search the fetched transactions, or upload an Excel file from a previous fetch">View transactions</button>
@@ -1069,12 +1071,23 @@ async function run() {
   const opt = getOpt(); saveKeys(); await helperUp();
   $('log').textContent = 'Fetching…';
   STOP = false; $('scan').disabled = true; $('run').disabled = true; $('stop').disabled = false; $('xlsx').disabled = true;
-  RESULT = []; WALLETS = [];
+  // "Keep previous results": add this fetch to the rows already on screen. A wallet/chain pair fetched again
+  // replaces its old rows (only once the new fetch worked), so nothing is counted twice.
+  const keep = !!$('keepPrev')?.checked && RESULT.length > 0;
+  const pairKey = (chainName, addr) => chainName + '|' + lc(String(addr || ''));
+  const kept = new Map(); // pair → wallet name from the earlier fetch
+  if (keep) {
+    WALLETS.forEach(w => { if (w.wallet !== '—') kept.set(pairKey(w.chain, w.addr), w.wallet); });
+    log(`Keeping the ${RESULT.length.toLocaleString()} rows already fetched (${kept.size} wallet/chain pairs); new wallets are added to them.`);
+  } else { RESULT = []; WALLETS = []; }
+  LAST_ADDRS = keep ? mergeAddrs(LAST_ADDRS || RESTORED?.addrs || '', $('addrs').value) : $('addrs').value;
   const utc = $('utc').checked;
-  const ownAddrs = new Map(), usedNames = new Set();
+  const ownAddrs = new Map(), usedNames = new Set(kept.values());
+  if (keep) WALLETS.forEach(w => { if (w.addr && w.wallet !== '—' && !ownAddrs.has(w.addr)) ownAddrs.set(w.addr, w.wallet); });
   // Wallet names: chain code + "_" + the last 6 characters of the address used on that chain, e.g. ETH_d18dda.
   // (If two addresses on one chain share their last 6 characters, the second gets "-2".)
   const walletName = (chain, addr) => {
+    const old = kept.get(pairKey(chain.name, addr)); if (old) return old;
     let n = `${chain.code}_${String(addr).slice(-6)}`;
     for (let k = 2; usedNames.has(n); k++) n = `${chain.code}_${String(addr).slice(-6)}-${k}`;
     usedNames.add(n); return n;
@@ -1092,7 +1105,17 @@ async function run() {
       const {chain, addr, wname} = job;
       let res;
       try { log(`▶ ${wname} (${chain.name}, ${short(addr)}): fetching…`); res = await fetchAny(chain, addr, opt); }
-      catch (e) { if (e.message === 'Stopped') throw e; log(`   ${wname}: ${e.message}`, 'e'); WALLETS.push({chain: chain.name, wallet: wname, addr, rows: 0, note: 'Error: ' + e.message}); continue; }
+      catch (e) {
+        if (e.message === 'Stopped') throw e; log(`   ${wname}: ${e.message}`, 'e');
+        if (kept.has(pairKey(chain.name, addr))) log(`   ${wname}: kept its rows from the earlier fetch.`, 'w');
+        else WALLETS.push({chain: chain.name, wallet: wname, addr, rows: 0, note: 'Error: ' + e.message});
+        continue;
+      }
+      if (kept.has(pairKey(chain.name, addr))) { // fetched again: drop the old rows of this wallet/chain pair
+        const k = pairKey(chain.name, addr), before = RESULT.length;
+        RESULT = RESULT.filter(r => pairKey(r.Chain, r['Wallet Address']) !== k); WALLETS = WALLETS.filter(w => pairKey(w.chain, w.addr) !== k);
+        log(`   ${wname}: fetched before — replacing its ${(before - RESULT.length).toLocaleString()} earlier rows.`);
+      }
       const txs = res.txs.filter(b => (!opt.from || b.ts >= opt.from) && (!opt.to || b.ts <= opt.to)).sort((x, y) => x.ts - y.ts);
       const usedTokens = new Set(); res.txs.forEach(b => { if (b.from === addr) b.legs.forEach(l => { if (l.dir === 'out') usedTokens.add(l.token); }); });
       const scamList = await loadScamList();
@@ -1305,7 +1328,7 @@ function viewTransactions() {
 const FORM_KEY = 'cls_form', DB_NAME = 'cls_saved', DB_STORE = 'last';
 let RESTORED = null; // {savedAt, addrs} when the results on screen came from storage
 let FORM_CLEARED = false; // after "Clear saved data": don't save the form again until the user changes something
-const FORM_IDS = ['addrs', 'dFrom', 'dTo', 'maxPages', 'utc', 'exSpam', 'inInternal', 'custom'];
+const FORM_IDS = ['addrs', 'dFrom', 'dTo', 'maxPages', 'utc', 'exSpam', 'inInternal', 'custom', 'keepPrev'];
 function saveForm() {
   if (FORM_CLEARED) return;
   try {
@@ -1335,20 +1358,23 @@ const unpackScan = list => (list || []).map(e => ({input: e.input, det: e.det, i
 async function saveLast() {
   if (!RESULT.length) return;
   FORM_CLEARED = false; saveForm();
-  try { await idb('readwrite', st => st.put({savedAt: Date.now(), addrs: $('addrs').value, scan: packScan(), result: RESULT, wallets: WALLETS}, 'run')); }
+  try { await idb('readwrite', st => st.put({savedAt: Date.now(), addrs: LAST_ADDRS || $('addrs').value, scan: packScan(), result: RESULT, wallets: WALLETS}, 'run')); }
   catch (e) { log('Could not save the results in this browser (' + (e?.message || 'storage blocked') + '). They are still on screen; download the Excel to keep them.', 'w'); }
 }
 const addrSet = t => [...new Set(String(t || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean))].sort().join('|');
+let LAST_ADDRS = ''; // every address in the results (with "Keep previous results", the earlier ones too)
+const mergeAddrs = (a, b) => { const seen = new Set(), out = []; String(a || '').concat('\n', b || '').split(/[\s,;]+/).map(x => x.trim()).filter(Boolean).forEach(x => { if (!seen.has(lc(x))) { seen.add(lc(x)); out.push(x); } }); return out.join('\n'); };
+const addrSubset = (box, all) => { const s = new Set(addrSet(all).split('|')); return addrSet(box).split('|').every(a => !a || s.has(a)); };
 const fmtSaved = ts => { const d = new Date(ts), p = x => String(x).padStart(2, '0'); return `${p(d.getMonth() + 1)}-${p(d.getDate())}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 function restoredNote() {
   if (!RESTORED) return '';
-  if (addrSet($('addrs').value) !== addrSet(RESTORED.addrs)) log('⚠ The results on screen are the saved ones from ' + fmtSaved(RESTORED.savedAt) + ' for different wallet addresses than the ones now in the box. Click ↻ Refresh data to fetch the new addresses.', 'w');
+  if (!addrSubset($('addrs').value, RESTORED.addrs)) log('⚠ The results on screen are the saved ones from ' + fmtSaved(RESTORED.savedAt) + ' for different wallet addresses than the ones now in the box. Click ↻ Refresh data to fetch the new addresses.', 'w');
   return fmtSaved(RESTORED.savedAt);
 }
 async function restoreLast() {
   let d; try { d = await idb('readonly', st => st.get('run')); } catch { return; }
   if (!d || !d.result?.length || RESULT.length) return;
-  RESULT = d.result; WALLETS = d.wallets || []; SCAN = unpackScan(d.scan); RESTORED = {savedAt: d.savedAt, addrs: d.addrs};
+  RESULT = d.result; WALLETS = d.wallets || []; SCAN = unpackScan(d.scan); RESTORED = {savedAt: d.savedAt, addrs: d.addrs}; LAST_ADDRS = d.addrs || '';
   if (!$('addrs').value.trim()) $('addrs').value = d.addrs || '';
   renderScan(); render();
   $('run').disabled = !SCAN.some(e => e.items.some(x => x.sel)); $('xlsx').disabled = false;

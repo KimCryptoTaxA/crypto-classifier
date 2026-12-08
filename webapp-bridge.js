@@ -43,9 +43,20 @@
       if (d.addresses && d.addresses.length) a.value = d.addresses.join('\n');
       if (d.from && document.getElementById('dFrom')) document.getElementById('dFrom').value = d.from;
       if (d.to && document.getElementById('dTo')) document.getElementById('dTo').value = d.to;
-      note('Connected to the Crypto Validation Database · ' + (d.label || '') + ' · ' + (d.addresses ? d.addresses.length : 0) +
-        ' wallet address(es) loaded' + (d.from ? ' · ' + d.from + ' to ' + d.to : '') + '. Press ① Scan to start.');
+      var n = d.addresses ? d.addresses.length : 0;
+      note('Connected to the Crypto Validation Database · ' + (d.label || '') + ' · ' + n + ' wallet address(es) loaded' +
+        (d.from ? ' · ' + d.from + ' to ' + d.to : '') + (d.autoRun ? '. Scanning and classifying now; the counts go back to the database when it finishes.' : '. Press ① Scan to start.'));
       a.scrollIntoView({ block: 'center' });
+      // Started from a Scan button in the database: run ① Scan and ② Fetch & classify straight away.
+      if (d.autoRun && n) {
+        var start = function (tries) {
+          var btn = document.getElementById('scan');
+          if (typeof window.run !== 'function' || !btn || btn.disabled) { if (tries < 40) setTimeout(function () { start(tries + 1); }, 250); return; }
+          try { SCAN = []; } catch (e) { /* older page: run() scans first anyway */ }
+          window.run();
+        };
+        setTimeout(function () { start(0); }, 500);
+      }
     };
     go();
   }

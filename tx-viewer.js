@@ -82,6 +82,12 @@
     $p('.tp-d.on, .tp-d')?.focus();
     return close;
   }
+  // Column widths (px), Excel-style: compact by default, drag a header edge to resize, remembered in this browser.
+  const COL_W = {'Type': 105, 'Category': 170, 'Buy Amount': 95, 'Buy Currency': 80, 'Sell Amount': 95, 'Sell Currency': 80, 'Fee Amount': 85, 'Fee Currency': 70,
+    'Exchange/Wallet Name': 115, 'Comments': 260, 'Date': 140, 'Liquidity Pool Address': 110, 'Transaction Hash': 130, 'Chain': 95, 'Wallet Address': 130, 'Explorer Link': 60};
+  const W_KEY = 'cls_colw';
+  const savedW = () => { try { return JSON.parse(localStorage.getItem(W_KEY) || '{}') || {}; } catch { return {}; } };
+  const colW = c => { const s = savedW()[c]; return s >= 40 && s <= 1200 ? s : COL_W[c] || 110; };
   const SEARCH_COLS = ['Transaction Hash', 'Buy Currency', 'Sell Currency', 'Fee Currency', 'Type', 'Category', 'Exchange/Wallet Name', 'Comments', 'Chain', 'Wallet Address', 'Liquidity Pool Address', 'Date'];
   const PAGE = 300;
   // exchange named in the category by the exchange-label lookup → {name, dir: 'to' | 'from'}
@@ -204,6 +210,17 @@
 .tp-foot{display:flex;gap:8px;justify-content:space-between;margin-top:10px;padding-top:8px;border-top:1px solid var(--line,#dde1e6)}
 .tp-foot button{border:1px solid var(--line,#dde1e6);background:transparent;border-radius:7px;padding:6px 14px}
 .tp-foot .tp-done{font-weight:700;background:var(--acc,#2f5bd3);border-color:var(--acc,#2f5bd3);color:var(--accInk,#fff)!important;margin-left:auto}
+.txv-tbl table{table-layout:fixed;width:auto}
+.txv-tbl th,.txv-tbl td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.txv-tbl th{position:sticky;padding-right:12px}
+.txv-tbl td.cm,.txv-tbl td.cm.open,.txv-tbl.wrapcm td.cm{min-width:0;max-width:none}
+.txv-tbl td.cm.open,.txv-tbl.wrapcm td.cm{white-space:normal;overflow-wrap:anywhere}
+.txv-rz{position:absolute;top:0;right:0;bottom:0;width:8px;cursor:col-resize;user-select:none;touch-action:none}
+.txv-rz::after{content:'';position:absolute;top:20%;bottom:20%;right:3px;width:2px;border-radius:1px;background:var(--line)}
+.txv-rz:hover::after,.txv-rz.on::after{background:var(--acc);top:0;bottom:0}
+.txv-tbl.rzing,.txv-tbl.rzing *{cursor:col-resize!important;user-select:none}
+.txv-tip{position:fixed;z-index:1200;max-width:min(560px,90vw);padding:6px 9px;border-radius:7px;background:#17202b;color:#fff;font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere}
+.txv-tip small{display:block;opacity:.7;margin-top:2px}
 .txv-empty{padding:24px;text-align:center;color:var(--mute,#5d6570)}
 .txv-hint{color:var(--mute,#5d6570);font-size:12px}
 `;
@@ -296,7 +313,7 @@
 
   function openTxViewer({rows, cols, wallets = [], title = 'Transactions', closable = true, mount = null}) {
     injectCss();
-    document.querySelector('.txv-back')?.remove(); document.body.style.overflow = '';
+    document.querySelector('.txv-back')?.remove(); document.querySelector('.txv-tip')?.remove(); document.body.style.overflow = '';
     if (!rows || !rows.length) return openEmpty({closable});
     const G = GROUPS();
     // pre-compute search text, day and group once
@@ -348,8 +365,8 @@
     <p class="txv-hint" id="txv-dupnote" hidden>Showing rows that share a transaction hash, grouped together. Some are normal — one transaction can give several rows (e.g. a swap plus its fee, or a multi-token transfer). Look for groups where the same amount and currency appear twice: those are real duplicates.</p>
     <h3 class="txv-toth">Totals <span class="txv-hint" style="text-transform:none;letter-spacing:0">— of the rows shown; click a number to show those rows</span><button type="button" class="link" id="txv-tottoggle" aria-expanded="true" aria-controls="txv-matwrap">Hide</button></h3>
     <div class="txv-wrap txv-matwrap" id="txv-matwrap"><table class="txv-mat" id="txv-mat"></table></div>
-    <h3>Transactions <span class="txv-legend"><span class="txv-pill rx">Received</span><span class="txv-pill tx">Sent</span><span class="txv-pill tr">Trade</span><span class="txv-pill fee">Fee only</span></span></h3>
-    <div class="txv-wrap txv-tbl" id="txv-tblwrap"><table><thead><tr>${cols.map(c => c === 'Comments' ? `<th class="cmh">Comments <button type="button" class="txv-eye" id="txv-eye" aria-pressed="false" title="Show all comments in full"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Show all</span></button></th>` : `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody id="txv-tbody"></tbody></table></div>
+    <h3 class="txv-toth">Transactions <span class="txv-legend"><span class="txv-pill rx">Received</span><span class="txv-pill tx">Sent</span><span class="txv-pill tr">Trade</span><span class="txv-pill fee">Fee only</span></span><span class="txv-hint" style="text-transform:none;letter-spacing:0">Hover a cell to see all of it · drag a column edge to resize · double-click an edge to fit</span><button type="button" class="link" id="txv-rzreset" title="Put every column back to its starting width">Reset column widths</button></h3>
+    <div class="txv-wrap txv-tbl" id="txv-tblwrap"><table><colgroup>${cols.map(c => `<col style="width:${colW(c)}px">`).join('')}</colgroup><thead><tr>${cols.map((c, i) => c === 'Comments' ? `<th class="cmh" data-i="${i}" title="Comments">Comments <button type="button" class="txv-eye" id="txv-eye" aria-pressed="false" title="Show all comments in full"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Show all</span></button><span class="txv-rz" data-i="${i}" aria-hidden="true"></span></th>` : `<th data-i="${i}" title="${esc(c)}">${esc(c)}<span class="txv-rz" data-i="${i}" aria-hidden="true"></span></th>`).join('')}</tr></thead><tbody id="txv-tbody"></tbody></table></div>
     <div class="txv-bar"><span class="txv-hint" id="txv-more-note"></span><button class="sec" id="txv-more" hidden>Show more</button></div>
   </div></div>`;
     (mount || document.body).appendChild(back);
@@ -407,10 +424,10 @@
         }
         if (c === 'Explorer Link') return `<td>${v ? `<a href="${esc(v)}" target="_blank" rel="noopener">open</a>` : ''}</td>`;
         if (c === 'Transaction Hash' || c === 'Liquidity Pool Address' || c === 'Wallet Address') {
-          return `<td class="mono" data-copy="${esc(v)}" title="Click to copy">${hl(v, words)}${c === 'Transaction Hash' && dupOnly && v ? ` <span class="txv-badge">×${hashN[String(v).trim().toLowerCase()]}</span>` : ''}</td>`;
+          return `<td class="mono" data-copy="${esc(v)}">${hl(v, words)}${c === 'Transaction Hash' && dupOnly && v ? ` <span class="txv-badge">×${hashN[String(v).trim().toLowerCase()]}</span>` : ''}</td>`;
         }
         if (typeof v === 'number') return `<td class="num">${fmtNum(v)}</td>`;
-        return c === 'Comments' ? `<td class="cm" title="${esc(v)}">${hl(v, words)}</td>` : `<td>${hl(v, words)}</td>`;
+        return c === 'Comments' ? `<td class="cm">${hl(v, words)}</td>` : `<td>${hl(v, words)}</td>`;
       }).join('') + '</tr>'; }).join('') : `<tr><td colspan="${cols.length}" class="txv-empty">No matching transactions. Try fewer words or clear a box.</td></tr>`;
       const more = current.length - show.length;
       q('more').hidden = more <= 0; q('more').textContent = `Show ${Math.min(more, PAGE * 5).toLocaleString()} more`;
@@ -451,6 +468,55 @@
     const setWrap = on => { q('tblwrap').classList.toggle('wrapcm', on); const b = q('eye'); if (!b) return; b.setAttribute('aria-pressed', on); b.querySelector('span').textContent = on ? 'Hide' : 'Show all'; b.title = on ? 'Show comments on one line' : 'Show all comments in full'; try { localStorage.setItem('cls_wrapcm', on ? '1' : '0'); } catch {} };
     if (q('eye')) { q('eye').onclick = e => { e.stopPropagation(); setWrap(!q('tblwrap').classList.contains('wrapcm')); }; try { if (localStorage.getItem('cls_wrapcm') === '1') setWrap(true); } catch {} }
     q('tbody').addEventListener('click', e => { const td = e.target.closest('td.cm'); if (td && !getSelection().toString()) td.classList.toggle('open'); });
+
+    /* Excel-style columns: drag a header edge to resize, double-click it to fit the widest value shown. */
+    const tbl = q('tblwrap').querySelector('table'), colEls = [...tbl.querySelectorAll('col')];
+    const fitTable = () => { tbl.style.width = colEls.reduce((n, el) => n + parseFloat(el.style.width), 0) + 'px'; };
+    const setW = (i, w) => { w = Math.max(40, Math.min(1200, Math.round(w))); colEls[i].style.width = w + 'px'; fitTable(); };
+    const saveW = () => { try { const s = savedW(); colEls.forEach((el, i) => { const w = parseFloat(el.style.width); if (w === (COL_W[cols[i]] || 110)) delete s[cols[i]]; else s[cols[i]] = w; }); localStorage.setItem(W_KEY, JSON.stringify(s)); } catch {} };
+    fitTable();
+    tbl.querySelector('thead').addEventListener('pointerdown', e => {
+      const h = e.target.closest('.txv-rz'); if (!h || e.button !== 0) return;
+      e.preventDefault(); e.stopPropagation();
+      const i = +h.dataset.i, x0 = e.clientX, w0 = parseFloat(colEls[i].style.width);
+      h.classList.add('on'); q('tblwrap').classList.add('rzing'); hideTip();
+      const move = ev => setW(i, w0 + ev.clientX - x0);
+      const up = () => { h.classList.remove('on'); q('tblwrap').classList.remove('rzing'); removeEventListener('pointermove', move); removeEventListener('pointerup', up); saveW(); };
+      addEventListener('pointermove', move); addEventListener('pointerup', up);
+    });
+    tbl.querySelector('thead').addEventListener('dblclick', e => {
+      const h = e.target.closest('.txv-rz'); if (!h) return;
+      const i = +h.dataset.i, m = document.createElement('span'); m.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif';
+      document.body.appendChild(m);
+      let w = 0; const th = tbl.querySelectorAll('thead th')[i];
+      [th, ...[...q('tbody').rows].slice(0, 400).map(tr => tr.cells[i])].forEach(c => { if (!c) return; m.style.fontFamily = getComputedStyle(c).fontFamily; m.style.fontWeight = getComputedStyle(c).fontWeight; m.style.fontSize = getComputedStyle(c).fontSize; m.textContent = c === th ? cols[i] : c.textContent; w = Math.max(w, m.offsetWidth); });
+      m.remove(); setW(i, w + (cols[i] === 'Comments' ? 110 : 28)); saveW();
+    });
+    q('rzreset').onclick = () => { colEls.forEach((el, i) => { el.style.width = (COL_W[cols[i]] || 110) + 'px'; }); fitTable(); try { localStorage.removeItem(W_KEY); } catch {} };
+
+    /* Hover a cell whose text is cut off → a tooltip with all of it (shows quickly, unlike the browser's own). */
+    let tip = null, tipTd = null, tipT;
+    const hideTip = () => { clearTimeout(tipT); tipTd = null; if (tip) tip.style.display = 'none'; };
+    q('tbody').addEventListener('mouseover', e => {
+      const td = e.target.closest('td'); if (td === tipTd) return; hideTip();
+      if (!td || q('tblwrap').classList.contains('rzing')) return;
+      const cut = td.scrollWidth > td.clientWidth + 1 && !(td.classList.contains('cm') && (td.classList.contains('open') || q('tblwrap').classList.contains('wrapcm')));
+      if (!cut) return;
+      tipTd = td;
+      tipT = setTimeout(() => {
+        if (tipTd !== td) return;
+        if (!tip) { tip = document.createElement('div'); tip.className = 'txv-tip'; tip.setAttribute('role', 'tooltip'); document.body.appendChild(tip); }
+        tip.textContent = td.dataset.copy || td.textContent.trim();
+        if (td.dataset.copy) { const s = document.createElement('small'); s.textContent = 'Click to copy'; tip.appendChild(s); }
+        else if (td.classList.contains('cm')) { const s = document.createElement('small'); s.textContent = 'Click to open the full comment in the row'; tip.appendChild(s); }
+        tip.style.display = 'block';
+        const r = td.getBoundingClientRect(), w = tip.offsetWidth, ht = tip.offsetHeight;
+        tip.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+        tip.style.top = (r.bottom + 4 + ht > innerHeight - 8 ? Math.max(8, r.top - ht - 4) : r.bottom + 4) + 'px';
+      }, 250);
+    });
+    q('tbody').addEventListener('mouseleave', hideTip);
+    q('tblwrap').addEventListener('scroll', hideTip);
     q('mat').addEventListener('click', e => {
       const td = e.target.closest('td.c'); if (!td) return;
       const same = F.wal.value === td.dataset.w && F.grp.value === td.dataset.g;
