@@ -210,17 +210,6 @@
 .tp-foot{display:flex;gap:8px;justify-content:space-between;margin-top:10px;padding-top:8px;border-top:1px solid var(--line,#dde1e6)}
 .tp-foot button{border:1px solid var(--line,#dde1e6);background:transparent;border-radius:7px;padding:6px 14px}
 .tp-foot .tp-done{font-weight:700;background:var(--acc,#2f5bd3);border-color:var(--acc,#2f5bd3);color:var(--accInk,#fff)!important;margin-left:auto}
-.txv-tbl table{table-layout:fixed;width:auto}
-.txv-tbl th,.txv-tbl td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.txv-tbl th{position:sticky;padding-right:12px}
-.txv-tbl td.cm,.txv-tbl td.cm.open,.txv-tbl.wrapcm td.cm{min-width:0;max-width:none}
-.txv-tbl td.cm.open,.txv-tbl.wrapcm td.cm{white-space:normal;overflow-wrap:anywhere}
-.txv-rz{position:absolute;top:0;right:0;bottom:0;width:8px;cursor:col-resize;user-select:none;touch-action:none}
-.txv-rz::after{content:'';position:absolute;top:20%;bottom:20%;right:3px;width:2px;border-radius:1px;background:var(--line)}
-.txv-rz:hover::after,.txv-rz.on::after{background:var(--acc);top:0;bottom:0}
-.txv-tbl.rzing,.txv-tbl.rzing *{cursor:col-resize!important;user-select:none}
-.txv-tip{position:fixed;z-index:1200;max-width:min(560px,90vw);padding:6px 9px;border-radius:7px;background:#17202b;color:#fff;font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere}
-.txv-tip small{display:block;opacity:.7;margin-top:2px}
 .txv-empty{padding:24px;text-align:center;color:var(--mute,#5d6570)}
 .txv-hint{color:var(--mute,#5d6570);font-size:12px}
 `;
@@ -311,6 +300,89 @@
     return {close, element: back};
   }
 
+  /* ---------- Excel-style columns, shared by "View transactions" and the Results table ----------
+   * resizableCols(wrap, cols): every header gets a divider you can drag (or double-click to fit the widest value);
+   * widths are remembered in this browser. cellTips(wrap): hover a cut-off cell to read all of it. */
+  const RZ_CSS = `
+.rz-tbl table{table-layout:fixed!important;min-width:0!important}
+.rz-tbl th,.rz-tbl td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rz-tbl th{position:sticky;top:0;padding-right:14px;border-right:1px solid var(--line,#d9dfe7)}
+.rz-tbl td{border-right:1px solid var(--line,#d9dfe7)}
+.rz-tbl td.cm{min-width:0;max-width:none}
+.rz-tbl td.cm.open,.rz-tbl.wrapcm td.cm{white-space:normal;overflow-wrap:anywhere}
+.txv-rz{position:absolute;top:0;right:-1px;bottom:0;width:11px;cursor:col-resize;user-select:none;touch-action:none;z-index:3}
+.txv-rz::before{content:'';position:absolute;top:50%;right:4px;height:14px;transform:translateY(-50%);border-left:1.5px solid var(--mute,#8a94a3);border-right:1.5px solid var(--mute,#8a94a3);width:2px;opacity:.5}
+.txv-rz::after{content:'';position:absolute;top:0;bottom:0;right:0;width:3px}
+.txv-rz:hover::before,.txv-rz.on::before{opacity:1;border-color:var(--acc,#2f5bd3)}
+.txv-rz:hover::after,.txv-rz.on::after{background:var(--acc,#2f5bd3)}
+.rz-tbl.rzing,.rz-tbl.rzing *{cursor:col-resize!important;user-select:none}
+.txv-tip{position:fixed;z-index:2100;max-width:min(560px,90vw);padding:6px 9px;border-radius:7px;background:#17202b;color:#fff;font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.3);pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;display:none}
+.txv-tip small{display:block;opacity:.7;margin-top:2px}`;
+  const injectRzCss = () => { if (document.getElementById('rz-css')) return; const s = document.createElement('style'); s.id = 'rz-css'; s.textContent = RZ_CSS; document.head.appendChild(s); };
+  const defW = c => COL_W[c] || 110;
+  function resizableCols(wrap, cols) {
+    injectRzCss(); wrap.classList.add('rz-tbl');
+    const tbl = wrap.querySelector('table'); tbl._rzCols = cols;
+    let cg = tbl.querySelector('colgroup'); if (!cg) { cg = document.createElement('colgroup'); tbl.prepend(cg); }
+    cg.innerHTML = cols.map(c => `<col style="width:${colW(c)}px">`).join('');
+    tbl.querySelectorAll('thead th').forEach((th, i) => {
+      if (!th.title) th.title = cols[i] || '';
+      if (!th.querySelector('.txv-rz')) th.insertAdjacentHTML('beforeend', `<span class="txv-rz" data-i="${i}" title="Drag to resize · double-click to fit" aria-hidden="true"></span>`);
+    });
+    const colEls = () => [...tbl.querySelectorAll('colgroup col')];
+    const fit = () => { tbl.style.setProperty('width', colEls().reduce((n, el) => n + parseFloat(el.style.width), 0) + 'px', 'important'); };
+    const setW = (i, w) => { const el = colEls()[i]; if (!el) return; el.style.width = Math.max(40, Math.min(1200, Math.round(w))) + 'px'; fit(); };
+    const save = () => { try { const s = savedW(); colEls().forEach((el, i) => { const c = tbl._rzCols[i], w = parseFloat(el.style.width); if (w === defW(c)) delete s[c]; else s[c] = w; }); localStorage.setItem(W_KEY, JSON.stringify(s)); } catch {} };
+    fit();
+    if (!tbl._rzWired) {
+      tbl._rzWired = true;
+      tbl.addEventListener('pointerdown', e => {
+        const h = e.target.closest('.txv-rz'); if (!h || e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation();
+        const i = +h.dataset.i, x0 = e.clientX, w0 = parseFloat(colEls()[i].style.width);
+        h.classList.add('on'); wrap.classList.add('rzing'); hideTip();
+        const move = ev => setW(i, w0 + ev.clientX - x0);
+        const up = () => { h.classList.remove('on'); wrap.classList.remove('rzing'); removeEventListener('pointermove', move); removeEventListener('pointerup', up); save(); };
+        addEventListener('pointermove', move); addEventListener('pointerup', up);
+      });
+      tbl.addEventListener('click', e => { if (e.target.closest('.txv-rz')) e.stopPropagation(); }, true);
+      tbl.addEventListener('dblclick', e => {
+        const h = e.target.closest('.txv-rz'); if (!h) return;
+        const i = +h.dataset.i, th = tbl.querySelectorAll('thead th')[i], m = document.createElement('span');
+        m.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap'; document.body.appendChild(m);
+        let w = 0;
+        [th, ...[...tbl.tBodies[0].rows].slice(0, 400).map(tr => tr.cells[i])].forEach(c => { if (!c) return; const cs = getComputedStyle(c); m.style.font = cs.font; m.textContent = c === th ? tbl._rzCols[i] : c.textContent; w = Math.max(w, m.offsetWidth); });
+        m.remove(); setW(i, w + (tbl._rzCols[i] === 'Comments' ? 110 : 30)); save();
+      });
+    }
+    return {reset: () => { colEls().forEach((el, i) => { el.style.width = defW(tbl._rzCols[i]) + 'px'; }); fit(); try { localStorage.removeItem(W_KEY); } catch {} }};
+  }
+  let tipTd = null, tipT;
+  const tipEl = () => { let t = document.querySelector('.txv-tip'); if (!t) { injectRzCss(); t = document.createElement('div'); t.className = 'txv-tip'; t.setAttribute('role', 'tooltip'); document.body.appendChild(t); } return t; };
+  function hideTip() { clearTimeout(tipT); tipTd = null; const t = document.querySelector('.txv-tip'); if (t) t.style.display = 'none'; }
+  function cellTips(wrap) {
+    if (wrap._tips) return; wrap._tips = true;
+    wrap.addEventListener('mouseover', e => {
+      const td = e.target.closest('tbody td'); if (td === tipTd) return; hideTip();
+      if (!td || wrap.classList.contains('rzing')) return;
+      const open = td.classList.contains('cm') && (td.classList.contains('open') || wrap.classList.contains('wrapcm'));
+      if (open || td.scrollWidth <= td.clientWidth + 1) return;
+      tipTd = td;
+      tipT = setTimeout(() => {
+        if (tipTd !== td || !td.isConnected) return;
+        const tip = tipEl(); tip.textContent = td.dataset.copy || td.textContent.trim();
+        const hint = td.dataset.copy ? 'Click to copy' : td.classList.contains('cm') && wrap.classList.contains('txv-tbl') ? 'Click to open the full comment in the row' : '';
+        if (hint) { const s = document.createElement('small'); s.textContent = hint; tip.appendChild(s); }
+        tip.style.display = 'block';
+        const r = td.getBoundingClientRect(), w = tip.offsetWidth, ht = tip.offsetHeight;
+        tip.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
+        tip.style.top = (r.bottom + 4 + ht > innerHeight - 8 ? Math.max(8, r.top - ht - 4) : r.bottom + 4) + 'px';
+      }, 250);
+    });
+    wrap.addEventListener('mouseleave', hideTip); wrap.addEventListener('scroll', hideTip);
+  }
+  window.resizableCols = resizableCols; window.cellTips = cellTips;
+
   function openTxViewer({rows, cols, wallets = [], title = 'Transactions', closable = true, mount = null}) {
     injectCss();
     document.querySelector('.txv-back')?.remove(); document.querySelector('.txv-tip')?.remove(); document.body.style.overflow = '';
@@ -366,7 +438,7 @@
     <h3 class="txv-toth">Totals <span class="txv-hint" style="text-transform:none;letter-spacing:0">— of the rows shown; click a number to show those rows</span><button type="button" class="link" id="txv-tottoggle" aria-expanded="true" aria-controls="txv-matwrap">Hide</button></h3>
     <div class="txv-wrap txv-matwrap" id="txv-matwrap"><table class="txv-mat" id="txv-mat"></table></div>
     <h3 class="txv-toth">Transactions <span class="txv-legend"><span class="txv-pill rx">Received</span><span class="txv-pill tx">Sent</span><span class="txv-pill tr">Trade</span><span class="txv-pill fee">Fee only</span></span><span class="txv-hint" style="text-transform:none;letter-spacing:0">Hover a cell to see all of it · drag a column edge to resize · double-click an edge to fit</span><button type="button" class="link" id="txv-rzreset" title="Put every column back to its starting width">Reset column widths</button></h3>
-    <div class="txv-wrap txv-tbl" id="txv-tblwrap"><table><colgroup>${cols.map(c => `<col style="width:${colW(c)}px">`).join('')}</colgroup><thead><tr>${cols.map((c, i) => c === 'Comments' ? `<th class="cmh" data-i="${i}" title="Comments">Comments <button type="button" class="txv-eye" id="txv-eye" aria-pressed="false" title="Show all comments in full"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Show all</span></button><span class="txv-rz" data-i="${i}" aria-hidden="true"></span></th>` : `<th data-i="${i}" title="${esc(c)}">${esc(c)}<span class="txv-rz" data-i="${i}" aria-hidden="true"></span></th>`).join('')}</tr></thead><tbody id="txv-tbody"></tbody></table></div>
+    <div class="txv-wrap txv-tbl" id="txv-tblwrap"><table><thead><tr>${cols.map((c, i) => c === 'Comments' ? `<th class="cmh" data-i="${i}" title="Comments">Comments <button type="button" class="txv-eye" id="txv-eye" aria-pressed="false" title="Show all comments in full"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Show all</span></button></th>` : `<th data-i="${i}" title="${esc(c)}">${esc(c)}</th>`).join('')}</tr></thead><tbody id="txv-tbody"></tbody></table></div>
     <div class="txv-bar"><span class="txv-hint" id="txv-more-note"></span><button class="sec" id="txv-more" hidden>Show more</button></div>
   </div></div>`;
     (mount || document.body).appendChild(back);
@@ -469,54 +541,9 @@
     if (q('eye')) { q('eye').onclick = e => { e.stopPropagation(); setWrap(!q('tblwrap').classList.contains('wrapcm')); }; try { if (localStorage.getItem('cls_wrapcm') === '1') setWrap(true); } catch {} }
     q('tbody').addEventListener('click', e => { const td = e.target.closest('td.cm'); if (td && !getSelection().toString()) td.classList.toggle('open'); });
 
-    /* Excel-style columns: drag a header edge to resize, double-click it to fit the widest value shown. */
-    const tbl = q('tblwrap').querySelector('table'), colEls = [...tbl.querySelectorAll('col')];
-    const fitTable = () => { tbl.style.width = colEls.reduce((n, el) => n + parseFloat(el.style.width), 0) + 'px'; };
-    const setW = (i, w) => { w = Math.max(40, Math.min(1200, Math.round(w))); colEls[i].style.width = w + 'px'; fitTable(); };
-    const saveW = () => { try { const s = savedW(); colEls.forEach((el, i) => { const w = parseFloat(el.style.width); if (w === (COL_W[cols[i]] || 110)) delete s[cols[i]]; else s[cols[i]] = w; }); localStorage.setItem(W_KEY, JSON.stringify(s)); } catch {} };
-    fitTable();
-    tbl.querySelector('thead').addEventListener('pointerdown', e => {
-      const h = e.target.closest('.txv-rz'); if (!h || e.button !== 0) return;
-      e.preventDefault(); e.stopPropagation();
-      const i = +h.dataset.i, x0 = e.clientX, w0 = parseFloat(colEls[i].style.width);
-      h.classList.add('on'); q('tblwrap').classList.add('rzing'); hideTip();
-      const move = ev => setW(i, w0 + ev.clientX - x0);
-      const up = () => { h.classList.remove('on'); q('tblwrap').classList.remove('rzing'); removeEventListener('pointermove', move); removeEventListener('pointerup', up); saveW(); };
-      addEventListener('pointermove', move); addEventListener('pointerup', up);
-    });
-    tbl.querySelector('thead').addEventListener('dblclick', e => {
-      const h = e.target.closest('.txv-rz'); if (!h) return;
-      const i = +h.dataset.i, m = document.createElement('span'); m.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:12px system-ui,-apple-system,Segoe UI,Roboto,sans-serif';
-      document.body.appendChild(m);
-      let w = 0; const th = tbl.querySelectorAll('thead th')[i];
-      [th, ...[...q('tbody').rows].slice(0, 400).map(tr => tr.cells[i])].forEach(c => { if (!c) return; m.style.fontFamily = getComputedStyle(c).fontFamily; m.style.fontWeight = getComputedStyle(c).fontWeight; m.style.fontSize = getComputedStyle(c).fontSize; m.textContent = c === th ? cols[i] : c.textContent; w = Math.max(w, m.offsetWidth); });
-      m.remove(); setW(i, w + (cols[i] === 'Comments' ? 110 : 28)); saveW();
-    });
-    q('rzreset').onclick = () => { colEls.forEach((el, i) => { el.style.width = (COL_W[cols[i]] || 110) + 'px'; }); fitTable(); try { localStorage.removeItem(W_KEY); } catch {} };
-
-    /* Hover a cell whose text is cut off → a tooltip with all of it (shows quickly, unlike the browser's own). */
-    let tip = null, tipTd = null, tipT;
-    const hideTip = () => { clearTimeout(tipT); tipTd = null; if (tip) tip.style.display = 'none'; };
-    q('tbody').addEventListener('mouseover', e => {
-      const td = e.target.closest('td'); if (td === tipTd) return; hideTip();
-      if (!td || q('tblwrap').classList.contains('rzing')) return;
-      const cut = td.scrollWidth > td.clientWidth + 1 && !(td.classList.contains('cm') && (td.classList.contains('open') || q('tblwrap').classList.contains('wrapcm')));
-      if (!cut) return;
-      tipTd = td;
-      tipT = setTimeout(() => {
-        if (tipTd !== td) return;
-        if (!tip) { tip = document.createElement('div'); tip.className = 'txv-tip'; tip.setAttribute('role', 'tooltip'); document.body.appendChild(tip); }
-        tip.textContent = td.dataset.copy || td.textContent.trim();
-        if (td.dataset.copy) { const s = document.createElement('small'); s.textContent = 'Click to copy'; tip.appendChild(s); }
-        else if (td.classList.contains('cm')) { const s = document.createElement('small'); s.textContent = 'Click to open the full comment in the row'; tip.appendChild(s); }
-        tip.style.display = 'block';
-        const r = td.getBoundingClientRect(), w = tip.offsetWidth, ht = tip.offsetHeight;
-        tip.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
-        tip.style.top = (r.bottom + 4 + ht > innerHeight - 8 ? Math.max(8, r.top - ht - 4) : r.bottom + 4) + 'px';
-      }, 250);
-    });
-    q('tbody').addEventListener('mouseleave', hideTip);
-    q('tblwrap').addEventListener('scroll', hideTip);
+    /* Excel-style columns (drag a header edge, double-click to fit) and hover tooltips for cut-off cells */
+    const rz = resizableCols(q('tblwrap'), cols); cellTips(q('tblwrap'));
+    q('rzreset').onclick = rz.reset;
     q('mat').addEventListener('click', e => {
       const td = e.target.closest('td.c'); if (!td) return;
       const same = F.wal.value === td.dataset.w && F.grp.value === td.dataset.g;

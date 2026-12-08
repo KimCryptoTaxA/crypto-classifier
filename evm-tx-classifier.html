@@ -10,7 +10,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script src="classifier-chains.js?v=77"></script>
 <script src="excel-export.js?v=3"></script>
-<script src="tx-viewer.js?v=21"></script>
+<script src="tx-viewer.js?v=22"></script>
 <style>
 :root{--bg:#eef2f7;--view:#1f2a44;--viewInk:#fff;--xl:#1e7145;--xlInk:#fff;--danger:#c0262d;--dangerBg:#fdecec;--card:#fff;--ink:#17202b;--mute:#566170;--line:#d6dde6;--acc:#2f5bd3;--accInk:#fff;--warn:#b4561b;--bad:#b42318;--ok:#18794e;--chip:#e8edf4;color-scheme:light}
 :root[data-theme="dark"]{--bg:#121417;--view:#d6deee;--viewInk:#111827;--xl:#4ac08a;--xlInk:#0c0e10;--danger:#ff7b72;--dangerBg:rgba(255,123,114,.14);--card:#1b1e22;--ink:#e7e9ec;--mute:#9aa3ad;--line:#2d3238;--acc:#6f93ff;--accInk:#0c0e10;--warn:#f0a35e;--bad:#ff7b72;--ok:#4ac08a;--chip:#252a30;color-scheme:dark}
@@ -1284,11 +1284,12 @@ function render() {
   $('tbody').innerHTML = show.map(r => `<tr class="${r.Category === 'Scam/Spam' || r._internal ? 'spam' : ''}">` + COLS.map(c => {
     const v = r[c];
     if (c === 'Explorer Link') return `<td><a href="${esc(v)}" target="_blank" rel="noopener">open</a></td>`;
-    if (c === 'Transaction Hash' || c === 'Liquidity Pool Address' || c === 'Wallet Address') return `<td class="mono" data-copy="${esc(v)}" title="Click to copy">${esc(v)}</td>`;
+    if (c === 'Transaction Hash' || c === 'Liquidity Pool Address' || c === 'Wallet Address') return `<td class="mono" data-copy="${esc(v)}">${esc(v)}</td>`;
     if (typeof v === 'number') return `<td class="num">${fmtNum(v)}</td>`;
     return `<td class="${c === 'Comments' ? 'cm' : ''}">${esc(v)}</td>`;
   }).join('') + '</tr>').join('');
-  $('tableNote').textContent = rows.length > show.length ? `Showing first ${show.length} of ${rows.length} rows; the Excel file contains all of them.` : '';
+  $('tableNote').textContent = (rows.length > show.length ? `Showing first ${show.length} of ${rows.length} rows; the Excel file contains all of them. ` : '') + 'Drag a column edge to resize it (double-click to fit); hover a cut-off cell to read all of it.';
+  if (window.resizableCols) { const w = $('tbody').closest('.tablewrap'); resizableCols(w, COLS); cellTips(w); }
 }
 
 /* ---------------- Excel ---------------- */
