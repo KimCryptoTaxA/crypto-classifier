@@ -9,8 +9,8 @@
 <script src="webapp-bridge.js?v=5"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script src="classifier-chains.js?v=77"></script>
-<script src="excel-export.js?v=3"></script>
-<script src="tx-viewer.js?v=23"></script>
+<script src="excel-export.js?v=4"></script>
+<script src="tx-viewer.js?v=24"></script>
 <style>
 :root{--bg:#eef2f7;--view:#1f2a44;--viewInk:#fff;--xl:#1e7145;--xlInk:#fff;--danger:#c0262d;--dangerBg:#fdecec;--card:#fff;--ink:#17202b;--mute:#566170;--line:#d6dde6;--acc:#2f5bd3;--accInk:#fff;--warn:#b4561b;--bad:#b42318;--ok:#18794e;--chip:#e8edf4;color-scheme:light}
 :root[data-theme="dark"]{--bg:#121417;--view:#d6deee;--viewInk:#111827;--xl:#4ac08a;--xlInk:#0c0e10;--danger:#ff7b72;--dangerBg:rgba(255,123,114,.14);--card:#1b1e22;--ink:#e7e9ec;--mute:#9aa3ad;--line:#2d3238;--acc:#6f93ff;--accInk:#0c0e10;--warn:#f0a35e;--bad:#ff7b72;--ok:#4ac08a;--chip:#252a30;color-scheme:dark}
@@ -140,7 +140,7 @@ details.guide>summary:focus-visible{outline:2px solid var(--acc);outline-offset:
     <div>
       <h3>Steps</h3>
       <ol>
-        <li><b>Add your API keys (one time)</b> in section 3. Most chains need no key. Free keys add more: <b>Moralis</b> (BNB Chain, Gnosis, Linea, Cronos, Ronin, Sei, Monad; also makes PulseChain faster), <b>Helius</b> (Solana), <b>CSPR.cloud</b> (Casper), <b>Subscan</b> (Astar, Moonbeam, Bifrost and other Substrate chains), <b>Blockberry</b> (Mina — also needs the local helper). Tick “Remember keys”. Never share your keys.</li>
+        <li><b>Add your API keys (one time)</b> in section 3. Most chains need no key. Free keys add more: <b>Moralis</b> (BNB Chain, Gnosis, Linea, Cronos, Ronin, Sei, Monad; also makes PulseChain faster), <b>Etherscan</b> (Sonic, Fraxtal, Taiko, Katana, Plasma, Stable, MemeCore, BitTorrent Chain; HyperEVM needs a paid Etherscan plan or a DeBank key), <b>Helius</b> (Solana), <b>CSPR.cloud</b> (Casper), <b>Subscan</b> (Astar, Moonbeam, Bifrost and other Substrate chains), <b>Blockberry</b> (Mina — also needs the local helper). Tick “Remember keys”. Never share your keys.</li>
         <li><b>Paste wallet addresses</b> in section 1, one per line, any chains mixed. Optional: From/To dates (e.g. one tax year).</li>
         <li><b>Click ① Scan.</b> Each address shows its chains: ✓ active, — none, ⚠ error, 🔑 needs a key. Untick what you don't want.</li>
         <li><b>Click ② Fetch &amp; classify ticked.</b> Big wallets take a few minutes. If the log says “Page limit reached”, raise <i>Max pages per list</i> or run one date range at a time.</li>
@@ -155,7 +155,7 @@ details.guide>summary:focus-visible{outline:2px solid var(--acc);outline-offset:
         <li>Buy Amount &amp; Currency, Sell Amount &amp; Currency, Fee Amount &amp; Currency, Exchange/Wallet Name, Comments, Date (mm/dd/yyyy hh:mm:ss, UTC by default), Liquidity Pool Address, Transaction Hash</li>
         <li><b>Exchange/Wallet Name</b>: chain code + last 6 characters of the address, e.g. <code>ETH_518dda</code></li>
         <li>Plain-language Comments, Chain, Wallet Address and an Explorer Link for every row; plus Summary and Wallets sheets</li>
-        <li>Chains: Ethereum and 30+ EVM chains, Bitcoin (address or xpub/zpub), Litecoin, Dogecoin, Solana, Tron, Cosmos chains, TON, XRP, Stellar, Hedera, Algorand, Filecoin, IOTA, Casper, Cardano, XPR, Bittensor, THORChain, Kaspa, ICP, Mina, VeChain, Stacks, Constellation (DAG), Polkadot, Kusama and 27 more Substrate chains</li>
+        <li>Chains: Ethereum and 55+ EVM chains (new: Robinhood Chain, Arc, Berachain, MegaETH, ApeChain, HyperEVM, Sonic, Plasma, Flare, Songbird…; Polymarket bets on Polygon are labelled — buy, sell, split, merge, redeem, rewards — with the market name: paste your Polymarket deposit/proxy wallet address), Bitcoin (address or xpub/zpub), Litecoin, Dogecoin, Solana, Tron, Cosmos chains, TON, XRP, Stellar, Hedera, Algorand, Filecoin, IOTA, Casper, Cardano, XPR, Bittensor, THORChain, Kaspa, ICP, Mina, VeChain, Stacks, Constellation (DAG), Polkadot, Kusama and 27 more Substrate chains</li>
       </ul>
     </div>
     <div>
@@ -213,7 +213,7 @@ details.guide>summary:focus-visible{outline:2px solid var(--acc);outline-offset:
     <div class="keys">
       <div class="keyrow"><label for="zerionKey"><b>Zerion</b><small>DeFi labels</small></label><input type="password" id="zerionKey" autocomplete="off" placeholder="paste key" aria-describedby="zerionKey_h"><span class="keyok" aria-hidden="true">✓</span><span class="hint keyhint" id="zerionKey_h" title="">zerion.io · free dev key</span></div>
       <div class="keyrow"><label for="openseaKey"><b>OpenSea</b><small>NFT sales</small></label><input type="password" id="openseaKey" autocomplete="off" placeholder="paste key" aria-describedby="openseaKey_h"><span class="keyok" aria-hidden="true">✓</span><span class="hint keyhint" id="openseaKey_h" title="">opensea.io · free</span></div>
-      <div class="keyrow"><label for="esKey"><b>Etherscan V2</b><small>Linea free; BNB & Gnosis paid</small></label><input type="password" id="esKey" autocomplete="off" placeholder="paste key" aria-describedby="esKey_h"><span class="keyok" aria-hidden="true">✓</span><span class="hint keyhint" id="esKey_h" title="">etherscan.io</span></div>
+      <div class="keyrow"><label for="esKey"><b>Etherscan V2</b><small>Free: Linea, Sonic, Fraxtal, Taiko, Katana, Plasma, Stable… Paid: BNB, Gnosis, HyperEVM</small></label><input type="password" id="esKey" autocomplete="off" placeholder="paste key" aria-describedby="esKey_h"><span class="keyok" aria-hidden="true">✓</span><span class="hint keyhint" id="esKey_h" title="Free key: Linea, XDC, Sonic, Fraxtal, Taiko, Katana, Plasma, Stable, MemeCore, BitTorrent Chain. Paid plan: BNB Chain, Gnosis, HyperEVM.">etherscan.io</span></div>
       <div class="keyrow"><label for="dbKey"><b>DeBank Cloud</b><small>BNB, Gnosis, Linea fallback</small></label><input type="password" id="dbKey" autocomplete="off" placeholder="paste key" aria-describedby="dbKey_h"><span class="keyok" aria-hidden="true">✓</span><span class="hint keyhint" id="dbKey_h" title="">pay-per-use</span></div>
       <div class="keyrow"><label for="moralisKey"><b>Moralis</b><small>Most EVM chains: BNB, Gnosis, Linea, Cronos, Monad…</small></label><input type="password" id="moralisKey" autocomplete="off" placeholder="paste key" aria-describedby="moralisKey_h"><span class="keyok" aria-hidden="true">✓</span><span class="hint keyhint" id="moralisKey_h" title="When entered, all Moralis EVM chains use it">moralis.com · free</span></div>
       <div class="keyrow"><label for="bsKey"><b>Blockscout PRO</b><small>120+ EVM chains, faster</small></label><input type="password" id="bsKey" autocomplete="off" placeholder="paste key" aria-describedby="bsKey_h"><span class="keyok" aria-hidden="true">✓</span><span class="hint keyhint" id="bsKey_h" title="Needs the local helper (or the web app)">dev.blockscout.com · free</span></div>
@@ -325,6 +325,36 @@ const CHAINS = [
   {id:'ronin',  name:'Ronin',            code:'RON',    native:'RON',  src:'moralis', chainid:2020,  moralis:'ronin',   explorer:'https://app.roninchain.com', def:true},
   {id:'seievm', name:'Sei EVM',          code:'SEIEVM', native:'SEI',  src:'moralis', chainid:1329,  moralis:'sei',     explorer:'https://seitrace.com', def:true},
   {id:'monad',  name:'Monad',            code:'MON',    native:'MON',  src:'moralis', chainid:143,   moralis:'monad',   explorer:'https://monadscan.com', def:true},
+  // Added Dec 2026 — free Blockscout explorers (checked: they answer browser requests)
+  {id:'hood',   name:'Robinhood Chain',  code:'HOOD',   native:'ETH',  src:'blockscout', chainid:4663,   url:'https://robinhoodchain.blockscout.com', def:true},
+  {id:'arc',    name:'Arc',              code:'ARC',    native:'USDC', src:'blockscout', chainid:5042,   url:'https://explorer.arc.io', def:true, mirror:'0x3600000000000000000000000000000000000000'},
+  {id:'bera',   name:'Berachain',        code:'BERA',   native:'BERA', src:'blockscout', chainid:80094,  url:'https://bera.blockscout.com', def:true},
+  {id:'mega',   name:'MegaETH',          code:'MEGA',   native:'ETH',  src:'blockscout', chainid:4326,   url:'https://megaeth.blockscout.com', def:true},
+  {id:'ape',    name:'ApeChain',         code:'APE',    native:'APE',  src:'blockscout', chainid:33139,  url:'https://apechain.blockscout.com', def:true},
+  {id:'imx',    name:'Immutable zkEVM',  code:'IMX',    native:'IMX',  src:'blockscout', chainid:13371,  url:'https://explorer.immutable.com', def:true},
+  {id:'xtz',    name:'Etherlink',        code:'XTZ',    native:'XTZ',  src:'blockscout', chainid:42793,  url:'https://explorer.etherlink.com', def:true},
+  {id:'hemi',   name:'Hemi',             code:'HEMI',   native:'ETH',  src:'blockscout', chainid:43111,  url:'https://explorer.hemi.xyz', def:true},
+  {id:'plume',  name:'Plume',            code:'PLUME',  native:'PLUME',src:'blockscout', chainid:98866,  url:'https://explorer.plume.org', def:true},
+  {id:'somnia', name:'Somnia',           code:'SOMI',   native:'SOMI', src:'blockscout', chainid:5031,   url:'https://explorer.somnia.network', def:true},
+  {id:'zeta',   name:'ZetaChain',        code:'ZETA',   native:'ZETA', src:'blockscout', chainid:7000,   url:'https://zetascan.com', def:true},
+  {id:'nova',   name:'Arbitrum Nova',    code:'NOVA',   native:'ETH',  src:'blockscout', chainid:42170,  url:'https://arbitrum-nova.blockscout.com', def:true},
+  {id:'aurora', name:'Aurora',           code:'AURORA', native:'ETH',  src:'blockscout', chainid:1313161554, url:'https://explorer.mainnet.aurora.dev', def:true},
+  {id:'ll',     name:'LightLink',        code:'LL',     native:'ETH',  src:'blockscout', chainid:1890,   url:'https://phoenix.lightlink.io', def:true},
+  {id:'vana',   name:'Vana',             code:'VANA',   native:'VANA', src:'blockscout', chainid:1480,   url:'https://vanascan.io', def:true},
+  {id:'metal',  name:'Metal L2',         code:'METAL',  native:'ETH',  src:'blockscout', chainid:1750,   url:'https://explorer.metall2.com', def:true},
+  {id:'neon',   name:'Neon EVM',         code:'NEON',   native:'NEON', src:'blockscout', chainid:245022934, url:'https://neon.blockscout.com', def:true},
+  {id:'flr',    name:'Flare',            code:'FLR',    native:'FLR',  src:'blockscout', chainid:14,     url:'https://flare-explorer.flare.network', def:true},
+  {id:'sgb',    name:'Songbird',         code:'SGB',    native:'SGB',  src:'blockscout', chainid:19,     url:'https://songbird-explorer.flare.network', def:true},
+  // Added Dec 2026 — Etherscan V2 (free key unless noted); DeBank key also works
+  {id:'sonic',  name:'Sonic',            code:'SONIC',  native:'S',    src:'keyed', chainid:146,    debank:'sonic',  explorer:'https://sonicscan.org', def:true, label:'needs free Etherscan key'},
+  {id:'frax',   name:'Fraxtal',          code:'FRAX',   native:'FRAX', src:'keyed', chainid:252,    debank:'frax',   explorer:'https://fraxscan.com', def:true, label:'needs free Etherscan key'},
+  {id:'taiko',  name:'Taiko',            code:'TAIKO',  native:'ETH',  src:'keyed', chainid:167000, debank:'taiko',  explorer:'https://taikoscan.io', def:true, label:'needs free Etherscan key'},
+  {id:'katana', name:'Katana',           code:'KATANA', native:'ETH',  src:'keyed', chainid:747474, debank:'katana', explorer:'https://katanascan.com', def:true, label:'needs free Etherscan key'},
+  {id:'plasma', name:'Plasma',           code:'XPL',    native:'XPL',  src:'keyed', chainid:9745,   debank:'plasma', explorer:'https://plasmascan.to', def:true, label:'needs free Etherscan key'},
+  {id:'stable', name:'Stable',           code:'STABLE', native:'USDT0',src:'keyed', chainid:988,    debank:'stable', explorer:'https://stablescan.xyz', def:true, label:'needs free Etherscan key'},
+  {id:'meme',   name:'MemeCore',         code:'MEMECORE',native:'M',   src:'keyed', chainid:4352,   debank:'meme',   explorer:'https://memecorescan.io', def:true, label:'needs free Etherscan key'},
+  {id:'bttc',   name:'BitTorrent Chain', code:'BTTC',   native:'BTT',  src:'keyed', chainid:199,    debank:'btt',    explorer:'https://bttcscan.com', def:true, label:'needs free Etherscan key'},
+  {id:'hype',   name:'HyperEVM',         code:'HYPE',   native:'HYPE', src:'keyed', chainid:999,    debank:'hyper',  explorer:'https://hyperevmscan.io', def:true, label:'needs paid Etherscan key or DeBank key'},
 ].map(c => ({...c, moralis: c.moralis || MORALIS_IDS[c.id], family: 'evm', group: 'EVM chains', txUrl: c.txUrl || (h => (c.explorer || c.url) + '/tx/' + h)}));
 // Etherscan-style API: Routescan, or a chain's own explorer (Metis) that browsers can only reach through the helper.
 const rsBase = chain => chain.esApi ? proxied(chain.esApi) : `https://api.routescan.io/v2/network/mainnet/evm/${chain.chainid}/etherscan/api?`;
@@ -608,7 +638,25 @@ async function fetchDebank(chain, addr, opt, key) {
 }
 
 /* ---------------- Source routing ---------------- */
+// Chains whose gas coin is also an ERC-20 (Arc: native USDC = token 0x3600…0000). One move shows up twice — as the
+// native value and as a token transfer — so drop the native leg when the token leg with the same amount and direction is there.
 async function fetchChain(chain, addr, opt) {
+  const res = await fetchChainSrc(chain, addr, opt);
+  if (chain.mirror) {
+    let n = 0;
+    for (const b of res.txs) {
+      const used = new Set();
+      b.legs = (b.legs || []).filter(l => {
+        if (l.kind !== 'native') return true;
+        const t = b.legs.find(x => !used.has(x) && lc(x.token) === chain.mirror && x.dir === l.dir && lc(x.cp) === lc(l.cp) && Math.abs(x.amount - l.amount) <= Math.max(1e-6, l.amount * 1e-9));
+        if (!t) return true; used.add(t); n++; return false;
+      });
+    }
+    if (n) log(`   ${chain.name}: ${n} native ${chain.native} movement(s) also appear as the ${chain.native} token — counted once.`);
+  }
+  return res;
+}
+async function fetchChainSrc(chain, addr, opt) {
   // With a Moralis key, every chain Moralis covers uses it first; other sources stay as the backup.
   if (opt.moralisKey && chain.moralis && !chain._moralisFail) {
     try { return {txs: await fetchMoralis(chain, addr, opt), via: 'Moralis'}; }
@@ -727,6 +775,114 @@ function spamReason(b, a, ins, outs, used) {
   return '';
 }
 
+/* ---------------- Polymarket (Polygon) ----------------
+   Shares are ERC-1155 tokens (6 decimals) from Polymarket's ConditionalTokens / PositionManager contracts; bets are paid
+   in PUSD (Polymarket USD, since 2026) or USDC.e (before). Orders are usually filled by Polymarket's operator, so the
+   transaction is "not signed by you" — that is normal here. Market names are added after the fetch (polymarketNames). */
+const PM = {
+  shares: new Set(['0x4d97dcd97ec945f40cf65f87097ace5ea0476045', '0x006f54f7f9a22e0000cc2ab60031000000ae9fef']),
+  pusd: '0xc011a7e12a19f7b1f670d46f03b03f3342e82dfb',
+  cash: new Set(['0xc011a7e12a19f7b1f670d46f03b03f3342e82dfb', '0x2791bca1f2de4661ed88a30c99a7a9449aa84174']), // PUSD, USDC.e
+  usdc: new Set(['0x2791bca1f2de4661ed88a30c99a7a9449aa84174', '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359']), // USDC.e, USDC
+  fee: new Set(['0x115f48dc2a731aa16251c6d6e1befc42f92accc9']),
+  rewards: new Set(['0x607c8c9866ef3b4665c5a384188706be738d8bf8']),
+  contracts: new Set(['0x4bfb41d5b3570defd03c39a9a4d8de6bd8b8982e', '0xc5d563a36ae78145c45a50134d48a1215220f80a', '0xd91e80cf2e7be2e162c6513ced06f1dd0da35296',
+    '0xe111180000d2663c0091e4f400237545b87b996b', '0xe2222d279d744050d28e00520010520000310f59', '0xe3333700ca9d93003f00f0f71f8515005f6c00aa',
+    '0xada2005600dec949baf300f4c6120000bdb6eaab', '0xada100db00ca00073811820692005400218fce1f', '0xada100874d00e3331d00f2007a9c336a65009718',
+    '0xada200001000ef00d07553cee7006808f895c6f1', '0x1000008dd9001b968442c1000017eae6e0da00ba', '0x200000900045e3b6259600682756002200028933']),
+};
+const pmShare = l => l.kind === 'ERC-1155' && PM.shares.has(lc(l.token)) && l.id != null;
+const pmSym = id => 'PM-' + String(id).slice(0, 10);
+function polymarketRows(b, ctx) {
+  if (ctx.chain.id !== 'pol') return null;
+  const legs = b.legs || [];
+  const touches = legs.some(l => pmShare(l) || lc(l.token) === PM.pusd) || PM.contracts.has(lc(b.to));
+  if (!touches) return null;
+  const a = ctx.addr, rows = [], m = lc(b.method);
+  const add = (type, cat, buy, sell, comment) => rows.push({type, cat, buy, sell, lp: '', comment: 'Polymarket: ' + comment});
+  const n = x => fmtNum(+x.toFixed(6));
+  // shares, netted per position (one row per market outcome)
+  const pos = new Map();
+  for (const l of legs.filter(pmShare)) { const k = String(l.id), p = pos.get(k) || {id: k, net: 0}; p.net += (l.dir === 'in' ? 1 : -1) * l.amount / 1e6; p.burn = p.burn || l.toZero; pos.set(k, p); }
+  const shIn = [...pos.values()].filter(p => p.net > 1e-9), shOut = [...pos.values()].filter(p => p.net < -1e-9);
+  const shareLeg = (p, amt) => ({amount: amt, sym: pmSym(p.id), kind: 'PM', pmId: p.id, token: 'polymarket'});
+  // cash (PUSD / USDC.e): raw totals, fee part kept apart
+  const cash = legs.filter(l => PM.cash.has(lc(l.token)) && l.amount > 0);
+  const cSym = (cash.find(l => lc(l.token) === PM.pusd) || cash[0] || {sym: 'PUSD'}).sym;
+  const feeAmt = cash.filter(l => l.dir === 'out' && PM.fee.has(lc(l.cp))).reduce((s, l) => s + l.amount, 0);
+  const cashOut = cash.filter(l => l.dir === 'out').reduce((s, l) => s + l.amount, 0), cashIn = cash.filter(l => l.dir === 'in').reduce((s, l) => s + l.amount, 0);
+  const money = amt => ({amount: amt, sym: cSym, kind: 'ERC-20', token: PM.pusd});
+  const feeTxt = feeAmt > 0 ? ` Includes a ${n(feeAmt)} ${cSym} trading fee.` : '';
+  const others = legs.filter(l => !pmShare(l) && !PM.cash.has(lc(l.token)) && l.amount > 0);
+
+  if (!shIn.length && !shOut.length) { // cash only
+    if (!cash.length) return null;
+    if (cashIn > 0 && !cashOut && (PM.rewards.has(lc(cash[0].cp)) || /disperse/.test(m))) { add('Reward / Bonus', 'Polymarket - Rewards', money(cashIn), null, `rewards paid in ${n(cashIn)} ${cSym} (liquidity / holding rewards). Review: confirm it came from Polymarket.`); return rows; }
+    const conv = others.find(l => PM.usdc.has(lc(l.token)));
+    if (conv && ((cashIn && conv.dir === 'out') || (cashOut && conv.dir === 'in'))) {
+      const toP = conv.dir === 'out';
+      add('Trade', 'Polymarket - Convert ' + (toP ? 'USDC → pUSD' : 'pUSD → USDC'), toP ? money(cashIn) : conv, toP ? conv : money(cashOut), `${toP ? 'converted' : 'converted back'} ${legStr(conv)} ${toP ? 'into' : 'from'} ${n(toP ? cashIn : cashOut)} ${cSym} (1:1 dollar tokens).`);
+      return rows;
+    }
+    const pmCp = cash.some(l => PM.contracts.has(lc(l.cp))) || /matchorders|fillorder/.test(m);
+    if (pmCp) {
+      if (cashOut) add('Withdrawal', 'Polymarket - Payment (shares not found)', null, money(cashOut), `paid ${n(cashOut)} ${cSym} to the exchange but the shares are not in this transaction's list. Review: check the explorer link.`);
+      if (cashIn) add('Deposit', 'Polymarket - Proceeds (shares not found)', money(cashIn), null, `received ${n(cashIn)} ${cSym} from the exchange but the shares sold are not in this transaction's list. Review: check the explorer link.`);
+      return rows;
+    }
+    if (cash.some(l => l.fromZero) && cashIn && !cashOut) { add('Deposit', 'Polymarket - pUSD minted (deposit)', money(cashIn), null, `${n(cashIn)} ${cSym} minted to this wallet — usually a deposit into Polymarket. Review: could also be a payout whose shares are in another transaction.`); return rows; }
+    if (cash.some(l => l.toZero) && cashOut && !cashIn) { add('Withdrawal', 'Polymarket - pUSD burned (withdrawal)', null, money(cashOut), `${n(cashOut)} ${cSym} burned — usually a withdrawal from Polymarket.`); return rows; }
+    return null; // plain PUSD transfer between wallets: the normal rules handle it
+  }
+
+  const share = (list, total) => { const s = list.reduce((x, p) => x + Math.abs(p.net), 0) || 1; return p => total * Math.abs(p.net) / s; };
+  const exch = /matchorders|fillorder|fillorders/.test(m) || legs.some(l => /^0xe[123]{4}/.test(lc(l.cp)) || ['0x4bfb41d5b3570defd03c39a9a4d8de6bd8b8982e', '0xc5d563a36ae78145c45a50134d48a1215220f80a'].includes(lc(l.cp)));
+  // --- buying shares ---
+  if (shIn.length) {
+    const cost = cashOut, part = share(shIn, cost), split = shIn.length === 2 && !exch && !shOut.length;
+    for (const p of shIn) {
+      const c = part(p);
+      if (c > 0) add('Trade', split ? 'Polymarket - Split (cash → Yes + No)' : 'Polymarket - Buy shares', shareLeg(p, p.net), money(c),
+        `${split ? 'split cash into both outcomes: ' : 'bought '}${n(p.net)} shares (${pmSym(p.id)}) for ${n(c)} ${cSym} (${n(c / p.net)} per share).${shIn.length > 1 ? ` Cost shared across ${shIn.length} outcomes by number of shares.` : ''}${feeTxt}`);
+      else add('Deposit', exch ? 'Polymarket - Buy shares (payment not found)' : 'Polymarket - Shares received', shareLeg(p, p.net), null,
+        exch ? `received ${n(p.net)} shares (${pmSym(p.id)}) from the exchange, but the payment is not in this transaction's list. Review: check the explorer link and add the cost.` : `received ${n(p.net)} shares (${pmSym(p.id)}) without paying in this transaction (position conversion, transfer or reward). Review.`);
+    }
+  }
+  // --- selling, redeeming or merging shares ---
+  if (shOut.length) {
+    const proceeds = cashIn;
+    if (exch && proceeds > 0) {
+      const part = share(shOut, proceeds);
+      for (const p of shOut) { const v = part(p); add('Trade', 'Polymarket - Sell shares', money(v), shareLeg(p, -p.net), `sold ${n(-p.net)} shares (${pmSym(p.id)}) for ${n(v)} ${cSym} (${n(v / -p.net)} per share).${shOut.length > 1 ? ` Proceeds shared across ${shOut.length} outcomes by number of shares.` : ''}`); }
+    } else if (proceeds > 0) {
+      // Redeem / merge: each payout (one per market) equals the winning shares 1:1 (or both sides of a merge).
+      const val = new Map(), merged = new Set();
+      // 1) a payout equal to a position's share count → that position paid out 1:1 (it won)
+      for (const v of cash.filter(l => l.dir === 'in').map(l => l.amount)) { const p = shOut.find(q => !val.has(q) && Math.abs(-q.net - v) < 1e-6); if (p) val.set(p, v); }
+      // 2) an unpaid position with the same share count as a paid one → Yes + No of one market merged: split that payout
+      for (const p of shOut) if (!val.has(p)) { const t = shOut.find(q => val.has(q) && !merged.has(q) && Math.abs(q.net - p.net) < 1e-6); if (t) { const h = val.get(t) / 2; val.set(t, h); val.set(p, h); merged.add(t); merged.add(p); } }
+      // 3) any payout left over → shared by the positions still unpaid, by number of shares
+      const left = proceeds - [...val.values()].reduce((s, v) => s + v, 0), unpaid = shOut.filter(p => !val.has(p));
+      if (left > 1e-6 && unpaid.length) { const part = share(unpaid, left); unpaid.forEach(p => val.set(p, part(p))); }
+      for (const p of shOut) {
+        const v = val.get(p) || 0, merge = merged.has(p);
+        if (v > 0) add('Trade', merge ? 'Polymarket - Merge (Yes + No → cash)' : 'Polymarket - Redeem (won)', money(v), shareLeg(p, -p.net),
+          merge ? `merged ${n(-p.net)} shares (${pmSym(p.id)}) with the opposite outcome back into ${n(2 * v)} ${cSym}; half is booked on each side.` : `redeemed ${n(-p.net)} shares (${pmSym(p.id)}) for ${n(v)} ${cSym} (${n(v / -p.net)} per share) after the market resolved.`);
+        else add('Withdrawal', 'Polymarket - Redeem (lost, no payout)', null, shareLeg(p, -p.net), `${n(-p.net)} losing shares (${pmSym(p.id)}) closed with no payout — a realised loss of what they cost.`);
+      }
+    } else {
+      for (const p of shOut) add('Withdrawal', p.burn || /redeem/.test(m) ? 'Polymarket - Redeem (lost, no payout)' : exch ? 'Polymarket - Sell shares (payment not found)' : 'Polymarket - Shares sent',
+        null, shareLeg(p, -p.net), p.burn || /redeem/.test(m) ? `${n(-p.net)} losing shares (${pmSym(p.id)}) closed with no payout — a realised loss of what they cost.` : exch ? `sold ${n(-p.net)} shares (${pmSym(p.id)}) but the payment is not in this transaction's list. Review: check the explorer link.` : `sent ${n(-p.net)} shares (${pmSym(p.id)}) out of this wallet (position conversion or transfer). Review.`);
+    }
+  }
+  // cash with no matching shares on that side (e.g. shares received plus a cash refund)
+  if (!shOut.length && cashIn > 0) add('Deposit', 'Polymarket - Cash received', money(cashIn), null, `received ${n(cashIn)} ${cSym} in the same transaction. Review.`);
+  if (!shIn.length && cashOut - feeAmt > 0) add('Withdrawal', 'Polymarket - Cash paid', null, money(cashOut), `paid ${n(cashOut)} ${cSym} in the same transaction.${feeTxt} Review.`);
+  // anything else in the same transaction (rare): list it plainly
+  for (const l of others) add(l.dir === 'in' ? 'Deposit' : 'Withdrawal', 'Polymarket - Other', l.dir === 'in' ? l : null, l.dir === 'out' ? l : null, `${l.dir === 'in' ? 'received' : 'sent'} ${legStr(l)} in the same transaction.`);
+  return rows.length ? rows : null;
+}
+
 function classify(b, ctx) {
   const a = ctx.addr, ch = ctx.chain, init = b.from === a;
   const m = lc(b.method), nm = lc(b.toName), all = `${m} ${nm} ${lc(b.cate)}`;
@@ -737,6 +893,7 @@ function classify(b, ctx) {
   const feeOnly = (cat, comment) => ({type: 'Other Fee', cat, buy: null, sell: b.fee ? {amount: b.fee, sym: b.feeCur || ch.native, kind: 'native'} : null, lp: '', comment, feeIsSell: true});
 
   if (!b.ok) return init ? [feeOnly('Failed Transaction', `Failed/reverted transaction (${mtxt}${proto}). Only the gas fee was paid.`)] : [];
+  const pmRows = polymarketRows(b, ctx); if (pmRows) return pmRows;
 
   const legs = netLegs(b.legs);
   let ins = legs.filter(l => l.dir === 'in'), outs = legs.filter(l => l.dir === 'out');
@@ -1140,7 +1297,7 @@ async function run() {
             'Fee Currency': r.fee ? r.fee.sym : feeHere ? (b.feeCur || chain.native) : '', 'Fee Amount': r.fee ? r.fee.amount : feeHere ? b.fee : '',
             'Exchange/Wallet Name': wname, 'Transaction Hash': b.hash, 'Liquidity Pool Address': r.lp || '',
             'Date': fmtDate(b.ts, utc), 'Comments': r.comment + (extra && i === 0 ? ' ' + extra : ''), 'Chain': chain.name, 'Wallet Address': addr,
-            'Explorer Link': b.url ? b.url : chain.txUrl ? chain.txUrl(b.hash) : (chain.explorer || chain.url) + '/tx/' + b.hash, _ts: +b.ts, _fam: chain.family, _internal: !!r.internal, _cp: lc(r.buy?.cp || r.sell?.cp || b.to || '')});
+            'Explorer Link': b.url ? b.url : chain.txUrl ? chain.txUrl(b.hash) : (chain.explorer || chain.url) + '/tx/' + b.hash, _ts: +b.ts, _fam: chain.family, _internal: !!r.internal, _cp: lc(r.buy?.cp || r.sell?.cp || b.to || ''), ...(r.buy?.pmId || r.sell?.pmId ? {_pm: r.buy?.pmId || r.sell?.pmId} : {})});
           count++;
         });
       }
@@ -1148,11 +1305,46 @@ async function run() {
       log(`   ${wname}: ${res.txs.length} txs → ${count} rows (via ${res.via})`, 'g');
     }
     await enrich(opt);
+    await polymarketNames();
     log('Done.', 'g');
   } catch (e) { log(e.message === 'Stopped' ? 'Stopped — showing what was fetched so far.' : 'Error: ' + e.message, e.message === 'Stopped' ? 'w' : 'e'); }
   $('scan').disabled = false; $('run').disabled = false; $('stop').disabled = true; $('xlsx').disabled = !RESULT.length;
   render();
   RESTORED = null; saveLast();
+}
+
+/* ---------- Polymarket market names (gamma-api.polymarket.com, public, no key) ----------
+   Each share row gets the market question and outcome in Comments, and the share currency becomes PM-<OUTCOME>-<id>
+   (e.g. PM-YES-1057924916) so CoinTracking keeps each position apart and you can read what it was. */
+async function polymarketNames() {
+  const rows = RESULT.filter(r => r._pm && !r._pmNamed); if (!rows.length) return;
+  const ids = [...new Set(rows.map(r => r._pm))], info = new Map();
+  log(`▶ Polymarket: looking up ${ids.length} market outcome(s)…`);
+  for (let i = 0; i < ids.length && !STOP; i += 25) {
+    const part = ids.slice(i, i + 25), q = part.map(id => 'clob_token_ids=' + id).join('&');
+    for (const closed of ['', '&closed=true']) {
+      try {
+        const list = await getJSON(`https://gamma-api.polymarket.com/markets?limit=100&${q}${closed}`);
+        for (const mk of list || []) {
+          let toks = [], outs = [], prices = [];
+          try { toks = JSON.parse(mk.clobTokenIds || '[]'); outs = JSON.parse(mk.outcomes || '[]'); prices = JSON.parse(mk.outcomePrices || '[]'); } catch {}
+          toks.forEach((tk, k) => { if (!info.has(tk)) info.set(tk, {q: mk.question, o: outs[k] || `outcome ${k + 1}`, closed: !!mk.closed, won: mk.closed && prices.length ? +prices[k] >= 0.99 : null}); });
+        }
+      } catch (e) { log(`   Polymarket names: ${e.message.slice(0, 90)}`, 'w'); }
+      if (part.every(id => info.has(id))) break;
+    }
+  }
+  const code = o => String(o).toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 12) || 'OUT';
+  let named = 0;
+  for (const r of rows) {
+    const x = info.get(r._pm); r._pmNamed = true; if (!x) continue;
+    const oldSym = pmSym(r._pm), newSym = `PM-${code(x.o)}-${String(r._pm).slice(0, 10)}`;
+    if (r['Buy Currency'] === oldSym) r['Buy Currency'] = newSym;
+    if (r['Sell Currency'] === oldSym) r['Sell Currency'] = newSym;
+    r.Comments = r.Comments.split(oldSym).join(newSym) + ` Market: "${x.q}" — outcome "${x.o}"${x.won === true ? ' (resolved: won)' : x.won === false ? ' (resolved: lost)' : x.closed ? ' (closed)' : ''}.`;
+    named++;
+  }
+  log(`   Polymarket: named ${named} of ${rows.length} share row(s).`, 'g');
 }
 
 /* ---------- Explorer enrichment (deBridge, LayerZero, Wormhole, OpenSea, Zerion) ---------- */

@@ -9,7 +9,7 @@
  * Buttons download every row, or only the rows that match, as an Excel file (excel-export.js).
  */
 (function () {
-  const GROUPS = () => window.CLASSIFIER_GROUPS || ['Transfers', 'DeFi & Swaps', 'Bridges', 'Staking', 'NFTs', 'Spam', 'Fees & other'];
+  const GROUPS = () => window.CLASSIFIER_GROUPS || ['Transfers', 'DeFi & Swaps', 'Bridges', 'Staking', 'NFTs', 'Prediction markets', 'Spam', 'Fees & other'];
   const groupOf = r => (window.classifierGroupOf ? window.classifierGroupOf(r) : 'Other');
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const short = a => !a ? '' : a.length <= 16 ? a : a.slice(0, 6) + '…' + a.slice(-4);

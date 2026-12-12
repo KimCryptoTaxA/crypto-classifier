@@ -2,13 +2,13 @@
  * Crypto Transaction Classifier — Excel export (ExcelJS).
  * Sheets:
  *   Transactions  – CoinTracking columns, unchanged order (import this sheet)
- *   Totals        – matrix: wallets × groups (Transfers, DeFi, Bridges, Staking, NFTs, Spam, Fees & other), plus category breakdown
+ *   Totals        – matrix: wallets × groups (Transfers, DeFi, Bridges, Staking, NFTs, Prediction markets, Spam, Fees & other), plus category breakdown
  *   Summary       – rows per wallet and category
  *   Wallets       – wallet names, chains, addresses, notes
  * Searching is done in the "View transactions" window (tx-viewer.js), which can download all rows or only the matching ones.
  */
 (function () {
-  const GROUPS = ['Transfers', 'DeFi & Swaps', 'Bridges', 'Staking', 'NFTs', 'Spam', 'Fees & other'];
+  const GROUPS = ['Transfers', 'DeFi & Swaps', 'Bridges', 'Staking', 'NFTs', 'Prediction markets', 'Spam', 'Fees & other'];
   const COLORS = {head: 'FF0F766E', headFont: 'FFFFFFFF', input: 'FFFFF7CC', inputBorder: 'FFE0B400', band: 'FFF1F5F9', total: 'FFE6F4F1', spam: 'FFFDE2E2', note: 'FF52606D'};
 
   const DATE_FMT = 'mm/dd/yyyy hh:mm:ss';
@@ -18,6 +18,7 @@
     const t = String(r.Type || ''), c = String(r.Category || '');
     if (/Scam\/Spam|poisoning|scam address/i.test(c)) return 'Spam';
     if (/^NFT/i.test(c)) return 'NFTs';
+    if (/^Polymarket/i.test(c)) return 'Prediction markets';
     if (/Bridge/i.test(c)) return 'Bridges';
     if (/Stak|Reward|Unbond|Delegat|Nominat|Validator|Mining|Block Reward/i.test(c) || /^(Staking|Mining)$/i.test(t)) return 'Staking';
     if (/DeFi|Swap|Liquidity|Lending|Borrow|Repay|Collateral|Trade/i.test(c) || /^Trade$/i.test(t)) return 'DeFi & Swaps';
