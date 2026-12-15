@@ -8,7 +8,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="webapp-bridge.js?v=5"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
-<script src="classifier-chains.js?v=77"></script>
+<script src="classifier-chains.js?v=78"></script>
 <script src="excel-export.js?v=4"></script>
 <script src="tx-viewer.js?v=24"></script>
 <style>
@@ -54,6 +54,7 @@ textarea{min-height:110px;font-family:ui-monospace,Menlo,monospace;font-size:12.
 .check{display:flex;gap:8px;align-items:center;font-weight:400;margin-top:10px}
 button{font:inherit;font-weight:600;padding:9px 16px;border-radius:7px;border:1px solid var(--acc);background:var(--acc);color:var(--accInk);cursor:pointer}
 button.sec{background:transparent;color:var(--acc)}
+button.go{background:#b45309;border-color:#b45309;color:#fff}
 button:disabled{opacity:.45;cursor:not-allowed}
 button.view{background:var(--view);border-color:var(--view);color:var(--viewInk)}
 button.excel{background:var(--xl);border-color:var(--xl);color:var(--xlInk)}
@@ -143,7 +144,7 @@ details.guide>summary:focus-visible{outline:2px solid var(--acc);outline-offset:
         <li><b>Add your API keys (one time)</b> in section 3. Most chains need no key. Free keys add more: <b>Moralis</b> (BNB Chain, Gnosis, Linea, Cronos, Ronin, Sei, Monad; also makes PulseChain faster), <b>Etherscan</b> (Sonic, Fraxtal, Taiko, Katana, Plasma, Stable, MemeCore, BitTorrent Chain; HyperEVM needs a paid Etherscan plan or a DeBank key), <b>Helius</b> (Solana), <b>CSPR.cloud</b> (Casper), <b>Subscan</b> (Astar, Moonbeam, Bifrost and other Substrate chains), <b>Blockberry</b> (Mina — also needs the local helper). Tick “Remember keys”. Never share your keys.</li>
         <li><b>Paste wallet addresses</b> in section 1, one per line, any chains mixed. Optional: From/To dates (e.g. one tax year).</li>
         <li><b>Click ① Scan.</b> Each address shows its chains: ✓ active, — none, ⚠ error, 🔑 needs a key. Untick what you don't want.</li>
-        <li><b>Click ② Fetch &amp; classify ticked.</b> Big wallets take a few minutes. If the log says “Page limit reached”, raise <i>Max pages per list</i> or run one date range at a time.</li>
+        <li><b>Click ② Fetch &amp; classify ticked.</b> Different chains are fetched at the same time; big wallets take a few minutes. If the log says “Page limit reached”, raise <i>Max pages per list</i> or run one date range at a time. You can press <b>Stop</b> at any time: the button becomes <b>▶ Continue</b> and goes on from the same place, also after you close the page or the computer.</li>
         <li><b>Review</b> using the category chips above the table. Check “Possible Spam (review)” rows and comments with “Review” or “WARNING”.</li>
         <li><b>Click Download Excel (.xlsx)</b> and import the Transactions sheet into CoinTracking.</li>
       </ol>
@@ -264,7 +265,7 @@ details.guide>summary:focus-visible{outline:2px solid var(--acc);outline-offset:
 <dialog class="ask" id="clearAsk" aria-labelledby="clearAskT">
   <h3 id="clearAskT">Clear saved data?</h3>
   <p style="margin:0">This removes from this browser:</p>
-  <ul><li>the saved wallet addresses, dates and options</li><li id="clearAskRows">the last fetched results</li></ul>
+  <ul><li>the saved wallet addresses, dates and options</li><li id="clearAskRows">the last fetched results</li><li>any unfinished scan or fetch (▶ Continue)</li></ul>
   <p class="hint" style="margin:0">It does not delete anything online and does not touch your API keys. What is on screen stays until you reload. This cannot be undone.</p>
   <div class="btns"><button type="button" class="sec" id="clearNo">Cancel</button><button type="button" class="danger solid" id="clearYes">Yes, clear saved data</button></div>
 </dialog>
@@ -390,22 +391,40 @@ function fmtDate(d, utc) {
   const g = utc ? ['getUTCMonth','getUTCDate','getUTCFullYear','getUTCHours','getUTCMinutes','getUTCSeconds'] : ['getMonth','getDate','getFullYear','getHours','getMinutes','getSeconds'];
   return `${p(d[g[0]]() + 1)}-${p(d[g[1]]())}-${d[g[2]]()} ${p(d[g[3]]())}:${p(d[g[4]]())}:${p(d[g[5]]())}`;
 }
+const sleepStop = async ms => { const end = Date.now() + ms; while (!STOP && Date.now() < end) await sleep(Math.min(400, end - Date.now())); };
+const resetMs = r => { const v = +r.headers.get('x-ratelimit-reset'); return v > 0 && v <= 120000 ? v + 300 : 0; }; // Blockscout: milliseconds until more requests are allowed
+let NET_N = 0; // answers received, shown while fetching
+const ACTIVE = new Set(); // requests in flight, so Stop can cancel them at once
+async function waitOnline() { // computer asleep or Wi-Fi gone: wait instead of failing the wallet
+  if (navigator.onLine !== false) return false;
+  if (!waitOnline.on) { waitOnline.on = true; log('⏸ No internet connection — waiting. It goes on by itself when the connection is back.', 'w'); }
+  while (navigator.onLine === false && !STOP) await sleep(1000);
+  if (waitOnline.on && !STOP) log('Connection is back — going on.', 'g');
+  waitOnline.on = false; return true;
+}
 async function getJSON(url, opts = {}, tries = 5) {
+  let waits = 0; // "too many requests" is not a failure: wait as asked, up to 8 times
   for (let i = 0; i < tries; i++) {
     if (STOP) throw new Error('Stopped');
     try {
-      const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 60000);
-      let r; try { r = await fetch(url, {...opts, signal: ctl.signal}); } finally { clearTimeout(timer); }
-      if (r.status === 429 || r.status >= 500) { await sleep(1000 * (i + 1) * 1.5); continue; }
+      const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), opts.timeout || 60000);
+      ACTIVE.add(ctl);
+      let r; try { r = await fetch(url, {...opts, signal: ctl.signal}); } finally { clearTimeout(timer); ACTIVE.delete(ctl); }
+      if (r.status === 429 && +r.headers.get('x-ratelimit-reset') > 120000) throw new Error(`HTTP 429: request limit reached for ${Math.round(r.headers.get('x-ratelimit-reset') / 60000)} min`);
+      if (r.status === 429) { if (waits++ < 8) i--; await sleepStop(resetMs(r) || 1500 * Math.min(waits, 8)); continue; }
+      if (r.status >= 500) { await sleepStop(1500 * (i + 1)); continue; }
       if (r.status === 401 || r.status === 403) { const t = await r.text(); throw new Error(`HTTP ${r.status}: ${t.slice(0, 160)}`); }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      return await r.json();
+      NET_N++; return await r.json();
     } catch (e) {
-      if (/HTTP 4|Stopped/.test(e.message) || i === tries - 1) throw e;
+      if (STOP) throw new Error('Stopped');
+      if (/HTTP 4|Stopped/.test(e.message)) throw e;
+      if (await waitOnline()) { i--; continue; }
+      if (i === tries - 1) throw e;
       await sleep(1000 * (i + 1));
     }
   }
-  throw new Error('Too many retries: ' + url);
+  throw new Error('Too many retries: ' + url.split('?')[0]);
 }
 function bucket(map, hash) {
   if (!map.has(hash)) map.set(hash, {hash, ts: null, from: '', to: '', toName: '', method: '', ok: true, fee: 0, legs: [], initKnown: false, flags: []});
@@ -442,6 +461,7 @@ function bsExLabel(o) {
   const known = instant ? null : cexOf(raw) || cexOf(nm);
   return {name: known?.name || raw, full: nm || raw, instant};
 }
+const LEGACY_OFF = new Map(); // explorer → until when its legacy list is not used (hourly limit reached)
 async function fetchBlockscout(chain, addr, opt, usePro) {
   const key = bsKeyVal(), pro = !!(usePro && key && chain.chainid && HELPER);
   const base = pro ? `${PRO}/${chain.chainid}` : chain.url.replace(/\/$/, ''), a = lc(addr), map = new Map();
@@ -452,13 +472,15 @@ async function fetchBlockscout(chain, addr, opt, usePro) {
     const out = []; let params = null;
     for (let p = 0; p < opt.maxPages; p++) {
       const q = params ? '?' + new URLSearchParams(params) : '';
-      const j = await getJSON(`${base}/api/v2/addresses/${addr}/${path}${q}${bsKey(q ? '&' : '?')}`);
+      const pk = `page|${opt.page?.key}|${base}|${path}|${q}`, had = await pageGet(pk, opt.page);
+      const j = had || await getJSON(`${base}/api/v2/addresses/${addr}/${path}${q}${bsKey(q ? '&' : '?')}`, {}, path === 'internal-transactions' ? 3 : 5);
+      if (!had) await pagePut(pk, j, opt.page);
       const items = j.items || []; out.push(...items);
       if (!j.next_page_params || !items.length) break;
       const last = items[items.length - 1];
       if (opt.from && last.timestamp && new Date(last.timestamp) < opt.from) break;
       if (p === opt.maxPages - 1) { cut(new Date(last.timestamp)); break; }
-      params = j.next_page_params; await sleep(120);
+      params = j.next_page_params; if (!had) await sleep(120);
     }
     return out;
   };
@@ -500,28 +522,42 @@ async function fetchBlockscout(chain, addr, opt, usePro) {
       priced: tk.exchange_rate != null, fromZero: f === ZERO, toZero: to === ZERO || to === DEAD});
   }
   if (STOP) throw new Error('Stopped');
-  // Internal (native) transfers: the legacy Etherscan-style endpoint is much faster than /api/v2 for this list.
-  const its = [];
-  for (let page = 1; page <= opt.maxPages; page++) {
-    let j;
-    try {
+  // Internal (native) transfers. The legacy Etherscan-style list is fastest (1,000 per request, no zero amounts), but free
+  // explorers allow only about 10 requests an hour. After that the v2 list is used: same data, 50 per request, 180 a minute.
+  let its = [];
+  const legacyList = async () => {
+    const out = [];
+    for (let page = 1; page <= opt.maxPages; page++) {
+      let j;
       for (let tries = 0; ; tries++) {
-        j = await getJSON(`${legacy}module=account&action=txlistinternal&address=${addr}&page=${page}&offset=1000&sort=desc${bsKey('&')}`);
+        j = await getJSON(`${legacy}module=account&action=txlistinternal&address=${addr}&page=${page}&offset=1000&sort=desc${bsKey('&')}`, {timeout: 20000}, 1);
         if (j.status === '0' && /too many|rate limit/i.test(j.message || '')) {
-          if (tries >= 6) throw new Error('rate-limited by Blockscout');
-          await sleep(2000 * (tries + 1)); continue;
+          if (tries >= 2) throw new Error('rate-limited by Blockscout');
+          await sleepStop(2000 * (tries + 1)); continue;
         }
-        if (j.status === '0' && j.result == null && !/no (transactions|records)/i.test(j.message || '')) throw new Error(j.message || 'unknown error');
+        if (j.status === '0' && j.result == null && !/no (internal )?(transactions|records)/i.test(j.message || '')) throw new Error(j.message || 'unknown error');
         break;
       }
+      const res = Array.isArray(j.result) ? j.result : []; out.push(...res);
+      if (res.length < 1000) break;
+      if (page === opt.maxPages) { cut(new Date(+res[res.length - 1].timeStamp * 1000)); break; }
+      if (opt.from && +res[res.length - 1].timeStamp * 1000 < +opt.from) break;
+      await sleep(150);
     }
-    catch (e) { if (e.message === 'Stopped') throw e; log(`   ⚠ internal transfers unavailable (${e.message.slice(0, 80)}) — native amounts received from contracts may be missing`, 'w'); break; }
-    const res = Array.isArray(j.result) ? j.result : []; its.push(...res);
-    if (res.length < 1000) break;
-    if (page === opt.maxPages) { cut(new Date(+res[res.length - 1].timeStamp * 1000)); break; }
-    if (opt.from && +res[res.length - 1].timeStamp * 1000 < +opt.from) break;
-    await sleep(150);
+    return out;
+  };
+  const v2List = async () => (await paged('internal-transactions')).map(t => ({isError: t.success === false ? '1' : '0', index: String(t.index), value: t.value, transactionHash: t.transaction_hash,
+    timeStamp: new Date(t.timestamp) / 1000, from: t.from?.hash, to: t.to?.hash || t.created_contract?.hash}));
+  try {
+    let ok = false;
+    if ((LEGACY_OFF.get(base) || 0) < Date.now()) {
+      const before = cutoff;
+      try { its = await legacyList(); ok = true; }
+      catch (e) { if (STOP || e.message === 'Stopped') throw new Error('Stopped'); cutoff = before; if (/429|limit|Too many/.test(e.message)) LEGACY_OFF.set(base, Date.now() + 30 * 60000); }
+    }
+    if (!ok) its = await v2List();
   }
+  catch (e) { if (STOP || e.message === 'Stopped' || opt.strict) throw e; (opt.log || log)(`   ⚠ internal transfers unavailable (${e.message.slice(0, 80)}) — native amounts received from contracts may be missing`, 'w'); }
   for (const t of its) {
     if (t.isError === '1' || t.index === '0') continue;
     const v = t.value || '0'; if (v === '0') continue;
@@ -532,12 +568,12 @@ async function fetchBlockscout(chain, addr, opt, usePro) {
     else if (to === a) b.legs.push(natLeg(chain, 'in', units(v, 18), f));
   }
   for (const b of map.values()) for (const l of b.legs) { const x = exTags.get(lc(l.cp)); if (x) { l.cpName = l.cpName || x.full; l.cpEx = {name: x.name, full: x.full, instant: x.instant}; } }
-  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff);
+  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff, opt);
 }
-function trimToCutoff(list, cutoff) {
+function trimToCutoff(list, cutoff, opt = {}) {
   if (!cutoff) return list;
   const kept = list.filter(b => b.ts >= cutoff), dropped = list.length - kept.length;
-  log(`   ⚠ Page limit reached: only transactions from ${fmtDate(cutoff, $('utc').checked)} onward were fetched${dropped ? ` (${dropped} older partial ones were left out)` : ''}. Older history is missing — raise "Max pages", or set From/To dates and run each period separately.`, 'w');
+  (opt.log || log)(`   ⚠ Page limit reached: only transactions from ${fmtDate(cutoff, $('utc').checked)} onward were fetched${dropped ? ` (${dropped} older partial ones were left out)` : ''}. Older history is missing — raise "Max pages", or set From/To dates and run each period separately.`, 'w');
   return kept;
 }
 
@@ -556,12 +592,12 @@ async function fetchEtherscanLike(chain, addr, opt, baseUrl, keyQ, label) {
       }
       let j;
       try { j = await getJSON(`${baseUrl}&module=account&action=${action}&address=${addr}&page=${pg}&offset=${OFF}&sort=desc${endQ}${keyQ}`, {}, optional ? 2 : 5); }
-      catch (e) { if (optional && !/Stopped/.test(e.message)) { log(`   ⚠ ${label} ${action}: not available (${e.message.slice(0, 50)})`, 'w'); break; } throw e; } // older explorers lack the NFT lists
+      catch (e) { if (optional && !opt.strict && !/Stopped/.test(e.message)) { (opt.log || log)(`   ⚠ ${label} ${action}: not available (${e.message.slice(0, 50)})`, 'w'); break; } throw e; } // older explorers lack the NFT lists
       if (j.status !== '1') {
         const msg = typeof j.result === 'string' ? j.result : j.message;
         if (/no (internal )?(transactions|records)/i.test(`${j.message} ${msg}`)) break;
         if (/rate limit/i.test(msg)) { await sleep(1500); page--; pg--; continue; }
-        if (optional) { log(`   ⚠ ${label} ${action}: ${msg}`, 'w'); break; }
+        if (optional) { (opt.log || log)(`   ⚠ ${label} ${action}: ${msg}`, 'w'); break; }
         throw new Error(`${label}: ${msg}`);
       }
       out.push(...j.result);
@@ -601,7 +637,7 @@ async function fetchEtherscanLike(chain, addr, opt, baseUrl, keyQ, label) {
   for (const t of await paged('tokentx', true)) tok(t, 'ERC-20', units(t.value, t.tokenDecimal), null);
   for (const t of await paged('tokennfttx', true)) tok(t, 'ERC-721', 1, t.tokenID);
   for (const t of await paged('token1155tx', true)) tok(t, 'ERC-1155', Number(t.tokenValue || 1), t.tokenID);
-  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff);
+  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff, opt);
 }
 
 /* ---------------- Source: DeBank Cloud ---------------- */
@@ -652,7 +688,7 @@ async function fetchChain(chain, addr, opt) {
         if (!t) return true; used.add(t); n++; return false;
       });
     }
-    if (n) log(`   ${chain.name}: ${n} native ${chain.native} movement(s) also appear as the ${chain.native} token — counted once.`);
+    if (n) (opt.log || log)(`   ${chain.name}: ${n} native ${chain.native} movement(s) also appear as the ${chain.native} token — counted once.`);
   }
   return res;
 }
@@ -663,7 +699,7 @@ async function fetchChainSrc(chain, addr, opt) {
     catch (e) {
       if (e.message === 'Stopped' || chain.src === 'moralis') throw e;
       chain._moralisFail = true;
-      log(`   Moralis failed for ${chain.name} (${e.message.slice(0, 90)}) → using the next source`, 'w');
+      (opt.log || log)(`   Moralis failed for ${chain.name} (${e.message.slice(0, 90)}) → using the next source`, 'w');
     }
   }
   if (chain.src === 'moralis') throw new Error('Paste a Moralis API key to use ' + chain.name);
@@ -675,7 +711,7 @@ async function fetchChainSrc(chain, addr, opt) {
       if (e.message === 'Stopped') throw e;
       chain._proFail = true;
       const why = (e.message.match(/"(?:error|message)"\s*:\s*"([^"]+)/) || [])[1] || e.message;
-      log(`   Blockscout PRO can't serve ${chain.name} (${why.slice(0, 90)}) → using the next source`, 'w');
+      (opt.log || log)(`   Blockscout PRO can't serve ${chain.name} (${why.slice(0, 90)}) → using the next source`, 'w');
     }
   }
   if (chain.src === 'blockscout') return {txs: await fetchBlockscout(chain, addr, opt, false), via: 'Blockscout'};
@@ -688,7 +724,7 @@ async function fetchChainSrc(chain, addr, opt) {
     try {
       const base = `https://api.etherscan.io/v2/api?chainid=${chain.chainid}`;
       return {txs: await fetchEtherscanLike(chain, addr, opt, base, `&apikey=${encodeURIComponent(es)}`, 'Etherscan'), via: 'Etherscan'};
-    } catch (e) { lastErr = e; if (db) log(`   Etherscan failed (${e.message.slice(0, 90)}) → trying DeBank`, 'w'); }
+    } catch (e) { lastErr = e; if (db) (opt.log || log)(`   Etherscan failed (${e.message.slice(0, 90)}) → trying DeBank`, 'w'); }
   }
   if (db) return {txs: await fetchDebank(chain, addr, opt, db), via: 'DeBank'};
   throw lastErr || new Error('No API key — paste an Etherscan or DeBank key to use this chain');
@@ -742,7 +778,7 @@ async function loadScamList() {
   if (SCAM_LIST) return SCAM_LIST;
   try { const j = await getJSON('https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/address.json', {}, 2);
     SCAM_LIST = new Set((j.address || j || []).map(a => lc(a))); log(`   Scam list: ${SCAM_LIST.size.toLocaleString()} known scam addresses loaded (ScamSniffer free list, up to Feb 2024).`); }
-  catch (e) { SCAM_LIST = new Set(); }
+  catch (e) { if (STOP) return null; SCAM_LIST = new Set(); }
   return SCAM_LIST;
 }
 function walletContacts(txs, addr) {
@@ -1107,21 +1143,60 @@ function getOpt() {
 /* ---------- Step 1: scan where each address is active ---------- */
 let SCAN = [];      // [{input, det, items:[{chain, addr, status, count, note, sel}], explorers:[{ex, count}]}]
 const DEBANK_USED = {};
-// Blockscout activity check. Counters can be stale (e.g. Base shows 0), so a 0 is double-checked against the lists.
+// Blockscout activity check. "tabs-counters" is live and answers in one request, but stops counting at 51 — then
+// "counters" gives the full number (it can be stale, so it is never used to say "no activity" on its own).
 // Returns null when this Blockscout endpoint can't serve the chain (plan/network not supported).
-async function bsActivity(base, keyQ, addr) {
-  const get = async p => { const r = await fetch(`${base}/api/v2/addresses/${addr}/${p}${keyQ}`); const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch {} return {r, j, t}; };
+const HOST_WAIT = new Map(); // explorer → time until which it asked us to wait
+async function bsActivity(base, keyQ, addr, quick) { // quick (long address lists): "50+" instead of the full number
+  const get = async (p, tries = 4) => {
+    for (let i = 0; ; i++) {
+      while (!STOP && (HOST_WAIT.get(base) || 0) > Date.now()) await sleepStop(HOST_WAIT.get(base) - Date.now());
+      if (STOP) throw new Error('Stopped');
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 30000); ACTIVE.add(ctl);
+      let r, t;
+      try { r = await fetch(`${base}/api/v2/addresses/${addr}/${p}${keyQ}`, {signal: ctl.signal}); t = await r.text(); }
+      catch (e) { if (STOP) throw new Error('Stopped'); if (await waitOnline()) { i--; continue; } if (i >= 4) throw new Error('explorer not answering'); HOST_WAIT.set(base, Math.max(HOST_WAIT.get(base) || 0, Date.now() + 3000 * (i + 1))); continue; } // often a "too many requests" the browser can't read: slow the whole queue down
+      finally { clearTimeout(timer); ACTIVE.delete(ctl); }
+      if (r.status === 429 && i < 8) { HOST_WAIT.set(base, Date.now() + (resetMs(r) || 3000 * (i + 1))); continue; }
+      if (r.status >= 500 && i < tries - 1) { await sleepStop(1000 * (i + 1)); continue; }
+      let j = {}; try { j = JSON.parse(t); } catch {}
+      return {r, j: j || {}, t};
+    }
+  };
+  const unsupported = x => x.r.status === 402 || /not supported|requires one of/i.test(x.t);
+  const q = await get('tabs-counters', 2); if (unsupported(q)) return null;
+  const tx = q.j.transactions_count, tt = q.j.token_transfers_count;
+  if (q.r.ok && tx === 0 && tt === 0) return {active: false, count: 0};
+  if (q.r.ok && (tx > 0 || tt > 0) && !(tx > 50 || tt > 50) && Number.isFinite(tx) && Number.isFinite(tt)) return {active: true, count: tx + tt};
+  if (quick && q.r.ok && (tx > 0 || tt > 0)) return {active: true, count: '50+'};
   const c = await get('counters');
-  if (c.r.status === 402 || /not supported|requires one of/i.test(c.t)) return null;
+  if (unsupported(c)) return null;
   if (c.r.status === 404) return {active: false, count: 0};
-  if (!c.r.ok) throw new Error(`HTTP ${c.r.status}`);
+  if (!c.r.ok && !(tx > 0 || tt > 0)) throw new Error(`HTTP ${c.r.status}`);
   const n = (+c.j.transactions_count || 0) + (+c.j.token_transfers_count || 0);
+  if (tx > 0 || tt > 0) { const m = (+tx || 0) + (+tt || 0); return {active: true, count: n > m ? n : '50+'}; }
   if (n > 0) return {active: true, count: n};
   for (const list of ['transactions', 'token-transfers']) {
     const x = await get(list);
-    if (x.r.ok && (x.j.items || []).length) return {active: true, count: x.j.next_page_params ? '50+' : x.j.items.length};
+    if (!x.r.ok && x.r.status !== 404) throw new Error(`HTTP ${x.r.status}`); // never report "no activity" when the check itself failed
+    if ((x.j.items || []).length) return {active: true, count: x.j.next_page_params ? '50+' : x.j.items.length};
   }
   return {active: false, count: 0};
+}
+// Scan queues: every explorer gets its own, all queues run side by side, and each has a limit the explorer accepts.
+function scanLane(chain, opt) {
+  if (chain.family === 'evm') {
+    if (opt.moralisKey && chain.moralis) return ['moralis', 4];
+    if (chain.src === 'moralis') return ['nokey', 8];
+    if (opt.bs && HELPER && chain.chainid) return ['blockscout-pro', 4];
+    if (/\.flare\.network/.test(chain.url || '')) return ['flare', 2]; // Flare and Songbird share one server
+    if (chain.src === 'blockscout') return [chain.url, /\.blockscout\.com/.test(chain.url) ? 5 : 3];
+    if (chain.src === 'routescan') return ['routescan ' + chain.id, 2];
+    if (opt.esKey) return ['etherscan', 2];
+    return opt.dbKey ? ['debank', 3] : ['nokey', 8];
+  }
+  if (chain.net && chain.id.startsWith('ss_')) return opt.subscanKey ? ['subscan', 2] : ['nokey', 8];
+  return [chain.id, 2];
 }
 async function scanEvm(chain, addr, opt) {
   if (opt.moralisKey && chain.moralis) {
@@ -1135,12 +1210,19 @@ async function scanEvm(chain, addr, opt) {
   }
   if (chain.src === 'moralis') return {status: 'needs key', note: 'Moralis key'};
   const proBase = opt.bs && HELPER && chain.chainid ? `${PRO}/${chain.chainid}` : null, proQ = proBase ? `?apikey=${encodeURIComponent(opt.bs)}` : '';
-  const bs = (base, q) => bsActivity(base, q, addr);
+  const bs = (base, q) => bsActivity(base, q, addr, opt.quick);
   if (chain.src === 'blockscout') {
     if (proBase) { const r = await bs(proBase, proQ).catch(() => null); if (r) return r; }
     return await bs(chain.url.replace(/\/$/, ''), '');
   }
   if (chain.src === 'keyed' && proBase) { const r = await bs(proBase, proQ).catch(() => null); if (r) return r; }
+  if (chain.src === 'routescan' && !chain.esApi) { // exact totals (transactions, tokens, NFTs) in one request
+    const j = await getJSON(`https://api.routescan.io/v2/network/mainnet/evm/${chain.chainid}/addresses/${addr}`).catch(e => { if (STOP) throw e; return null; });
+    if (j && Number.isFinite(+j.transactionsCount)) {
+      const n = ['transactionsCount', 'erc20TransfersCount', 'erc721TransfersCount', 'erc1155TransfersCount'].reduce((t, k) => t + (+j[k] || 0), 0);
+      return {active: n > 0, count: n};
+    }
+  }
   if (chain.src === 'routescan' || (chain.src === 'keyed' && opt.esKey)) {
     const base = chain.src === 'routescan' ? rsBase(chain) : `https://api.etherscan.io/v2/api?chainid=${chain.chainid}&apikey=${encodeURIComponent(opt.esKey)}`;
     let any = 0;
@@ -1166,41 +1248,122 @@ async function scanOne(chain, addr, opt) {
     return {status: r.status || (r.active ? 'active' : 'none'), count: r.count, note: r.note || '', resolved: r.resolved};
   } catch (e) { return {status: 'error', note: e.message.slice(0, 90)}; }
 }
-async function scan() {
-  const raw = [...new Set($('addrs').value.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean))];
-  $('log').textContent = 'Scanning…';
+// The Stop button: "Stop" while working, "▶ Continue" when there is unfinished work (also after closing the page).
+function setBusy(on) {
+  ['scan', 'run', 'refresh', 'clearSaved'].forEach(id => { $(id).disabled = on; });
+  if (!on) $('run').disabled = !SCAN.some(e => e.items.some(x => x.sel));
+  $('xlsx').disabled = on || !RESULT.length;
+  const b = $('stop'), go = !on && !!RESUME;
+  b.dataset.mode = on ? 'stop' : go ? 'continue' : '';
+  b.disabled = !on && !go; b.className = go ? 'go' : 'sec';
+  b.textContent = go ? (RESUME.phase === 'scan' ? '▶ Continue scanning' : '▶ Continue fetching') : 'Stop';
+  b.title = go ? 'Go on from where it stopped. Finished chains and wallets are not done again.' : 'Stop now. You can continue later from the same place.';
+}
+function stopOrContinue() {
+  if ($('stop').dataset.mode === 'continue') return RESUME.phase === 'scan' ? scan({resume: true}) : run({resume: true});
+  STOP = true; $('stop').disabled = true; $('stop').textContent = 'Stopping…'; ACTIVE.forEach(c => c.abort());
+}
+// Continue uses the dates and time zone the work was started with, so all wallets cover the same period.
+const formNow = () => ({dFrom: $('dFrom').value, dTo: $('dTo').value, utc: $('utc').checked});
+function formBack(f) {
+  if (!f || JSON.stringify(f) === JSON.stringify(formNow())) return;
+  $('dFrom').value = f.dFrom; $('dTo').value = f.dTo; $('utc').checked = f.utc;
+  log('ℹ The From/To dates and time zone were set back to the ones this run started with.', 'w');
+}
+async function scan({resume = false, thenRun = false} = {}) {
+  resume = resume && RESUME?.phase === 'scan';
+  const raw = resume ? RESUME.inputs : [...new Set($('addrs').value.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean))];
+  $('log').textContent = resume ? 'Continuing the scan…' : 'Scanning…';
   if (!raw.length) { log('Enter at least one wallet address.', 'e'); return; }
-  const chains = selectedChains(); if (!chains.length) { log('Select at least one blockchain.', 'e'); return; }
-  const exps = EXPLORERS.filter(x => $('ex_' + x.id)?.checked);
-  const opt = getOpt(); saveKeys(); await helperUp();
-  if (!HELPER) log('ℹ Helper not running: Blockscout PRO, Cardano, Casper and exchange labels will show ⚠ (Bitcoin xpub/zpub still works, just slower). Click "Helper off · get it" at the top for the download and steps.', 'w');
-  STOP = false; $('scan').disabled = true; $('run').disabled = true; $('stop').disabled = false;
-  SCAN = [];
-  for (const input of raw) {
-    const det = await detectAddress(input);
-    const entry = {input, det, items: [], explorers: []}; SCAN.push(entry);
-    if (!det.family) { log(`⚠ ${input}: address format not recognised`, 'w'); continue; }
-    const targets = chains.map(c => ({chain: c, addr: chainAddr(c, det)})).filter(t => t.addr);
-    for (const t of targets) if (t.chain.addrFor && opt.subscanKey) { try { t.addr = (await t.chain.addrFor(det, opt)) || t.addr; } catch (e) {} } // chain's own address format
-    if (!targets.length) { log(`⚠ ${short(input)} (${det.label}): none of the ticked chains use this address type`, 'w'); continue; }
-    log(`▶ ${short(input)} (${det.label}): checking ${targets.length} chain(s)…`);
-    // check up to 4 chains at a time
-    for (let i = 0; i < targets.length; i += 4) {
+  const chains = resume ? allChainsNow().filter(c => RESUME.chains.includes(c.id)) : selectedChains(); if (!chains.length) { log('Select at least one blockchain.', 'e'); return; }
+  const exps = EXPLORERS.filter(x => resume ? RESUME.exps.includes(x.id) : $('ex_' + x.id)?.checked);
+  STOP = false;
+  if (resume) { thenRun = RESUME.thenRun; formBack(RESUME.form); if (addrSet($('addrs').value) !== addrSet(raw.join('\n'))) log(`ℹ Continuing with the ${raw.length} address(es) this scan started with. To scan the addresses now in the box, click ① Scan.`, 'w'); }
+  else { SCAN = []; RESUME = {phase: 'scan', inputs: raw, chains: chains.map(c => c.id), exps: exps.map(x => x.id), thenRun, form: formNow()}; }
+  setBusy(true);
+  try {
+    const opt = getOpt(); opt.quick = raw.length > 20; saveKeys(); await helperUp();
+    if (!HELPER) log('ℹ Helper not running: Blockscout PRO, Cardano, Casper and exchange labels will show ⚠ (Bitcoin xpub/zpub still works, just slower). Click "Helper off · get it" at the top for the download and steps.', 'w');
+    const lanes = new Map(), order = new Map(chains.map((c, i) => [c.id, i])), t0 = Date.now();
+    const services = new Map(); let chainsDone = false; // bridge / NFT services: extra detail only, so the scan never waits for them
+    const lookServices = () => Promise.all([...services].map(async ([ex, entries]) => {
+      let ok = 0, bad = 0;
+      for (const entry of entries) {
+        if (STOP || chainsDone) return; // not looked up here: the fetch asks the service itself
+        let count;
+        if (!ok && bad >= 2) count = '⚠ no answer — skipped'; // service is down: the fetch leaves it out too
+        else try { count = await Promise.race([ex.scan(entry.det.addr, opt), sleep(20000).then(() => { throw new Error('no answer in 20 s — skipped'); })]); ok++; }
+        catch (e) { bad++; if (ok) { await sleepStop(3000); continue; } count = '⚠ ' + e.message.slice(0, 40); } // busy, not down: left for the fetch
+        if (!STOP && !chainsDone) entry.explorers.push({ex, count});
+      }
+    }));
+    // Each check returns false when it failed. Those get a second, slower try at the end if their explorer answered others.
+    const FINAL = /needs the local helper|not supported|key/i; // trying again won't help
+    const addTask = (key, limit, entry, fn) => { if (!lanes.has(key)) lanes.set(key, {limit, list: [], again: [], fails: 0, did: 0, ok: 0}); lanes.get(key).list.push({entry, fn}); entry.left = (entry.left || 0) + 1; total++; };
+    let total = 0, finished = 0, drawn = 0, drawCost = 0, saved = 0;
+    for (const input of raw) {
       if (STOP) break;
-      const part = targets.slice(i, i + 4);
-      const res = await Promise.all(part.map(t => scanOne(t.chain, t.addr, opt)));
-      part.forEach((t, k) => entry.items.push({chain: t.chain, ...res[k], addr: res[k].resolved || t.addr, sel: res[k].status === 'active'}));
-      renderScan();
+      let entry = SCAN.find(e => e.input === input); // there already when continuing
+      if (entry?.done) continue;
+      if (!entry) { const det = await detectAddress(input); entry = {input, det, items: [], explorers: []}; SCAN.push(entry); }
+      const det = entry.det; entry.left = 0;
+      if (!det.family) { log(`⚠ ${input}: address format not recognised`, 'w'); entry.done = true; continue; }
+      const targets = chains.map(c => ({chain: c, addr: chainAddr(c, det)})).filter(t => t.addr && !entry.items.some(x => x.chain.id === t.chain.id));
+      if (!targets.length && !entry.items.length) { log(`⚠ ${short(input)} (${det.label}): none of the ticked chains use this address type`, 'w'); entry.done = true; continue; }
+      for (const t of targets) {
+        const [key, limit] = scanLane(t.chain, opt);
+        addTask(key, limit, entry, async lane => {
+          if (t.chain.addrFor && opt.subscanKey) { try { t.addr = (await t.chain.addrFor(det, opt)) || t.addr; } catch (e) {} } // chain's own address format
+          // an explorer that failed 5 times in a row is down: don't wait for it once per wallet
+          const r = lane.fails >= 5 ? {status: 'error', note: 'explorer not answering — skipped'} : await scanOne(t.chain, t.addr, opt);
+          if (STOP && r.status !== 'active') return; // cut off by Stop: Continue checks it again
+          const failed = r.status === 'error'; lane.fails = failed ? lane.fails + 1 : 0; if (!failed) lane.ok++;
+          entry.items = entry.items.filter(x => x.chain.id !== t.chain.id);
+          entry.items.push({chain: t.chain, ...r, addr: r.resolved || t.addr, sel: r.status === 'active'});
+          return !failed || FINAL.test(r.note);
+        });
+      }
+      for (const ex of exps.filter(x => x.families.includes(det.family) && !entry.explorers.some(y => y.ex.id === x.id))) { if (!services.has(ex)) services.set(ex, []); services.get(ex).push(entry); }
+      if (!entry.left) entry.done = true;
     }
-    for (const ex of exps.filter(x => x.families.includes(det.family))) {
-      try { entry.explorers.push({ex, count: await Promise.race([ex.scan(det.addr, opt), sleep(20000).then(() => { throw new Error('no answer in 20 s — skipped'); })])}); } catch (e) { entry.explorers.push({ex, count: '⚠ ' + e.message.slice(0, 40)}); }
-    }
-    const act = entry.items.filter(x => x.status === 'active').map(x => x.chain.code);
-    log(`   active on: ${act.length ? act.join(', ') : 'none of the checked chains'}`, act.length ? 'g' : '');
-    renderScan();
-  }
-  log('Scan done. Untick anything you don\'t want, then press ② Fetch & classify.', 'g');
-  $('scan').disabled = false; $('stop').disabled = true; $('run').disabled = !SCAN.some(e => e.items.some(x => x.sel));
+    log(`▶ Checking ${SCAN.filter(e => !e.done).length} address(es), ${total.toLocaleString()} checks, many chains at the same time…`);
+    const bar = document.createElement('span'); $('log').appendChild(bar);
+    const draw = async force => {
+      const now = Date.now();
+      if (force || now - drawn > Math.max(700, drawCost * 12)) { // a long list takes a moment to draw
+        const sec = (now - t0) / 1000, left = Math.round(Math.max(0, ...[...lanes.values()].map(l => l.did > 2 ? sec / l.did * l.list.length : 0))); // the slowest queue decides
+        bar.textContent = `\n   ${finished.toLocaleString()} of ${total.toLocaleString()} checks done${left > 5 ? ` · about ${left >= 90 ? Math.round(left / 60) + ' min' : left + ' s'} left` : ''}`;
+        SCAN.forEach(e => e.items.sort((x, y) => order.get(x.chain.id) - order.get(y.chain.id)));
+        renderScan(); drawn = Date.now(); drawCost = drawn - now;
+      }
+      if (now - saved > 3000) { saved = now; await saveResume(); }
+    };
+    const work = (second) => Promise.all([...lanes.values()].flatMap(lane => Array.from({length: second ? 1 : lane.limit}, async () => {
+      while (lane.list.length && !STOP) {
+        const task = lane.list.shift(), {entry, fn} = task, good = await fn(lane); if (STOP) return;
+        if (second) { await sleepStop(400); continue; }
+        if (!good) lane.again.push(task);
+        finished++; lane.did++; entry.left--;
+        if (!entry.left) {
+          entry.done = true; const act = entry.items.filter(x => x.status === 'active').map(x => x.chain.code);
+          log(`   ${short(entry.input)} (${entry.det.label}): active on ${act.length ? act.join(', ') : 'none of the checked chains'}`, act.length ? 'g' : ''); $('log').appendChild(bar);
+        }
+        await draw();
+      }
+    })));
+    const svc = lookServices(); await work();
+    let again = 0; lanes.forEach(l => { l.list = l.ok ? l.again : []; l.fails = 0; again += l.list.length; });
+    if (again && !STOP) { log(`   ${again} check(s) got no answer because the explorer was busy — trying those once more, slower…`); await sleepStop(15000); await work(true); }
+    if (!STOP) await Promise.race([svc, sleepStop(raw.length > 5 ? 0 : 8000)]); chainsDone = true;
+    SCAN.forEach(e => { delete e.left; }); await draw(true);
+    const bad = {}; SCAN.forEach(e => e.items.forEach(x => { if (x.status === 'error') bad[x.chain.name] = (bad[x.chain.name] || 0) + 1; }));
+    if (!STOP && Object.keys(bad).length) log(`⚠ Could not be checked (⚠ in the list, not the same as "no activity"): ${Object.entries(bad).map(([n, k]) => `${n} (${k} address${k === 1 ? '' : 'es'})`).join(', ')}. Scan again later, or tick them to fetch anyway.`, 'w');
+    if (STOP) log(`Scan stopped. Click ▶ Continue scanning to check the rest — also later, after closing the page or the computer.`, 'w');
+    else { RESUME = null; log('Scan done. Untick anything you don\'t want, then press ② Fetch & classify.', 'g'); }
+  } catch (e) { log('Error: ' + e.message + ' — click ▶ Continue scanning to try again.', 'e'); thenRun = false; }
+  await saveResume();
+  setBusy(false);
+  if (resume && thenRun && !STOP && !RESUME && SCAN.some(e => e.items.some(x => x.sel))) await run();
 }
 function renderScan() {
   $('scanCard').hidden = !SCAN.length;
@@ -1223,21 +1386,28 @@ async function fetchAny(chain, addr, opt) {
   const via = chain.via ? chain.via(addr) : chain.label?.split(' · ')[0] || chain.name;
   return {txs: await chain.fetch(addr, opt), via};
 }
-async function run() {
-  if (!SCAN.length) { await scan(); if (!SCAN.length) return; }
+async function run({resume = false} = {}) {
+  resume = resume && RESUME?.phase === 'fetch';
+  if (!SCAN.length) { await scan({thenRun: true}); if (!SCAN.length || RESUME) return; } // RESUME left = the scan was stopped
+  $('log').textContent = resume ? 'Continuing…' : 'Fetching…';
+  STOP = false; setBusy(true);
+  if (resume) formBack(RESUME.form);
   const opt = getOpt(); saveKeys(); await helperUp();
-  $('log').textContent = 'Fetching…';
-  STOP = false; $('scan').disabled = true; $('run').disabled = true; $('stop').disabled = false; $('xlsx').disabled = true;
   // "Keep previous results": add this fetch to the rows already on screen. A wallet/chain pair fetched again
   // replaces its old rows (only once the new fetch worked), so nothing is counted twice.
-  const keep = !!$('keepPrev')?.checked && RESULT.length > 0;
+  // Continue works the same way: everything already on screen stays, and finished wallets are skipped.
+  if (resume && RESUME.fresh && !RESUME.done.length) { RESULT = []; WALLETS = []; } // nothing was finished yet: older saved rows are not part of this run
+  const keep = resume || (!!$('keepPrev')?.checked && RESULT.length > 0);
   const pairKey = (chainName, addr) => chainName + '|' + lc(String(addr || ''));
   const kept = new Map(); // pair → wallet name from the earlier fetch
+  if (!resume) RESUME = {phase: 'fetch', done: [], cur: {}, fresh: !keep, form: formNow()};
+  RESUME.cur = RESUME.cur || {};
+  const done = new Set(RESUME.done);
   if (keep) {
     WALLETS.forEach(w => { if (w.wallet !== '—') kept.set(pairKey(w.chain, w.addr), w.wallet); });
-    log(`Keeping the ${RESULT.length.toLocaleString()} rows already fetched (${kept.size} wallet/chain pairs); new wallets are added to them.`);
+    if (!resume) log(`Keeping the ${RESULT.length.toLocaleString()} rows already fetched (${kept.size} wallet/chain pairs); new wallets are added to them.`);
   } else { RESULT = []; WALLETS = []; }
-  LAST_ADDRS = keep ? mergeAddrs(LAST_ADDRS || RESTORED?.addrs || '', $('addrs').value) : $('addrs').value;
+  if (!resume) LAST_ADDRS = keep ? mergeAddrs(LAST_ADDRS || RESTORED?.addrs || '', $('addrs').value) : $('addrs').value;
   const utc = $('utc').checked;
   const ownAddrs = new Map(), usedNames = new Set(kept.values());
   if (keep) WALLETS.forEach(w => { if (w.addr && w.wallet !== '—' && !ownAddrs.has(w.addr)) ownAddrs.set(w.addr, w.wallet); });
@@ -1256,26 +1426,66 @@ async function run() {
     }
   }
   CHAINS.forEach(c => { delete c._proFail; delete c._moralisFail; });
+  if (resume) log(`${jobs.filter(j => done.has(pairKey(j.chain.name, j.addr))).length} of ${jobs.length} wallet/chain pairs were finished before; fetching the rest. Finished ones are not updated — click ↻ Refresh data afterwards if you need their newest transactions.`);
+  const bar = document.createElement('span');
   try {
-    for (const job of jobs) {
-      if (STOP) throw new Error('Stopped');
-      const {chain, addr, wname} = job;
-      let res;
-      try { log(`▶ ${wname} (${chain.name}, ${short(addr)}): fetching…`); res = await fetchAny(chain, addr, opt); }
-      catch (e) {
-        if (e.message === 'Stopped') throw e; log(`   ${wname}: ${e.message}`, 'e');
-        if (kept.has(pairKey(chain.name, addr))) log(`   ${wname}: kept its rows from the earlier fetch.`, 'w');
-        else WALLETS.push({chain: chain.name, wallet: wname, addr, rows: 0, note: 'Error: ' + e.message});
-        continue;
+    // Every explorer has its own queue (like the scan) and all queues run side by side, at most 12 wallets at once.
+    // A wallet's log lines are collected and written together when it is finished, so they don't get mixed up.
+    await loadScamList();
+    if (!resume) await pagesClear();
+    const todo = jobs.filter(j => !done.has(pairKey(j.chain.name, j.addr))), lanes = new Map(), running = new Set(), t0 = Date.now(), net0 = NET_N;
+    const FINAL = /needs the local helper|not supported|\bkey\b/i; // trying again won't help
+    // First round is strict: a wallet with a list missing is not accepted but done again at the end (pages already read are reused).
+    for (const job of todo) {
+      const [key, n] = scanLane(job.chain, opt);
+      const limit = key === 'nokey' ? 4 : /\.blockscout\.com/.test(key) ? 3 : /^(blockscout-pro|moralis|etherscan)$/.test(key) || job.chain.src === 'blockscout' ? 2 : 1;
+      if (!lanes.has(key)) lanes.set(key, {limit: Math.min(limit, n), list: [], again: [], ok: 0, fails: 0});
+      lanes.get(key).list.push(job);
+    }
+    let finished = jobs.length - todo.length, failed = null;
+    const draw = () => { const names = [...running].map(j => j.wname); bar.textContent = names.length ? `\n   ${finished} of ${jobs.length} wallet/chain pairs done · ${(NET_N - net0).toLocaleString()} pages downloaded · ${Math.round((Date.now() - t0) / 1000)} s\n   fetching now: ${names.slice(0, 6).join(', ')}${names.length > 6 ? ` and ${names.length - 6} more` : ''}` : ''; const el = $('log'); if (el.lastChild !== bar) el.appendChild(bar); };
+    const tick = setInterval(draw, 1000);
+    const work = second => Promise.all([...lanes.values()].flatMap(lane => Array.from({length: second ? 1 : lane.limit}, async () => {
+      while (lane.list.length && !STOP) {
+        if (running.size >= 12) { await sleep(150); continue; }
+        const job = lane.list.shift(); running.add(job);
+        try { await one(job, lane, second); } catch (e) { log(`▶ ${job.wname} (${job.chain.name}): ${e.message} — not finished`, 'e'); failed = e; } finally { running.delete(job); }
       }
-      if (kept.has(pairKey(chain.name, addr))) { // fetched again: drop the old rows of this wallet/chain pair
-        const k = pairKey(chain.name, addr), before = RESULT.length;
-        RESULT = RESULT.filter(r => pairKey(r.Chain, r['Wallet Address']) !== k); WALLETS = WALLETS.filter(w => pairKey(w.chain, w.addr) !== k);
-        log(`   ${wname}: fetched before — replacing its ${(before - RESULT.length).toLocaleString()} earlier rows.`);
+    })));
+    const one = async (job, lane, second) => {
+      const {chain, addr, wname} = job, jobKey = pairKey(chain.name, addr), lines = [], say = (m, c) => lines.push([m, c]);
+      const write = () => { log(`▶ ${wname} (${chain.name}, ${short(addr)}):`); lines.forEach(([m, c]) => log(m, c)); $('log').appendChild(bar); $('log').scrollTop = $('log').scrollHeight; };
+      const page = {key: jobKey, used: 0}; let res;
+      if (!RESUME.cur[jobKey]) { RESUME.cur[jobKey] = Date.now(); await saveResume(); }
+      const asOf = RESUME.cur[jobKey];
+      try {
+        if (!lane.ok && lane.fails >= 3) throw new Error('explorer not answering — skipped');
+        res = await fetchAny(chain, addr, {...opt, log: say, page, strict: !second});
+        if (STOP) return; // some sources return what they have when stopped: don't count that as finished
+        lane.ok++; lane.fails = 0;
+        if (page.used) { // first pages are from before the stop: leave out anything newer, so all lists cover the same period
+          say(`   ${wname}: ${page.used} page(s) were already downloaded before; this wallet is complete up to ${fmtDate(new Date(asOf), utc)}.`);
+          res.txs = res.txs.filter(b => +b.ts <= asOf);
+        }
+      }
+      catch (e) {
+        if (STOP || e.message === 'Stopped') return;
+        lane.fails++;
+        if (!second && !FINAL.test(e.message)) { lane.again.push(job); return; } // busy explorer: once more at the end
+        say(`   ${wname}: ${e.message}`, 'e'); finished++;
+        if (RESULT.some(r => r['Exchange/Wallet Name'] === wname)) say(`   ${wname}: kept its rows from the earlier fetch.`, 'w');
+        else { WALLETS = WALLETS.filter(w => pairKey(w.chain, w.addr) !== jobKey); WALLETS.push({chain: chain.name, wallet: wname, addr, rows: 0, note: 'Error: ' + e.message}); }
+        write(); return;
+      }
+      // From here to "done" nothing waits, so rows and the finished list always belong together.
+      if (kept.has(jobKey)) { // fetched again: drop the old rows of this wallet/chain pair
+        const before = RESULT.length;
+        RESULT = RESULT.filter(r => pairKey(r.Chain, r['Wallet Address']) !== jobKey); WALLETS = WALLETS.filter(w => pairKey(w.chain, w.addr) !== jobKey);
+        if (before > RESULT.length) say(`   ${wname}: fetched before — replacing its ${(before - RESULT.length).toLocaleString()} earlier rows.`);
       }
       const txs = res.txs.filter(b => (!opt.from || b.ts >= opt.from) && (!opt.to || b.ts <= opt.to)).sort((x, y) => x.ts - y.ts);
       const usedTokens = new Set(); res.txs.forEach(b => { if (b.from === addr) b.legs.forEach(l => { if (l.dir === 'out') usedTokens.add(l.token); }); });
-      const scamList = await loadScamList();
+      const scamList = SCAM_LIST;
       if (scamList) for (const b of res.txs) for (const l of b.legs || []) if (l.cp && scamList.has(lc(l.cp))) {
         if (l.dir === 'in') { l.spam = true; b.flags.push(`ScamSniffer lists ${longShort(l.cp)} as a scam/phishing address`); }
         else b.scamTo = l.cp;
@@ -1302,13 +1512,26 @@ async function run() {
         });
       }
       WALLETS.push({chain: chain.name, wallet: wname, addr, rows: count, note: `via ${res.via}; ${res.txs.length} transactions${opt.from || opt.to ? `, ${txs.length} in date range` : ''}`});
-      log(`   ${wname}: ${res.txs.length} txs → ${count} rows (via ${res.via})`, 'g');
-    }
-    await enrich(opt);
-    await polymarketNames();
+      say(`   ${wname}: ${res.txs.length} txs → ${count} rows (via ${res.via})`, 'g');
+      done.add(jobKey); RESUME.done.push(jobKey); delete RESUME.cur[jobKey]; finished++; write();
+      await pagesClear(jobKey); await checkpoint();
+    };
+    try {
+      await work();
+      let again = 0; lanes.forEach(l => { l.list = l.again; l.again = []; l.fails = l.ok ? 0 : 2; again += l.list.length; });
+      if (again && !STOP) { log(`   ${again} wallet/chain pair(s) got no complete answer because the explorer was busy — trying those once more, slower…`, 'w'); await sleepStop(15000); await work(true); }
+    } finally { clearInterval(tick); bar.remove(); }
+    // Same row order as the wallet list, whichever finished first.
+    const rank = new Map(jobs.map((j, i) => [j.wname, i + 1])), byRank = f => (x, y) => (rank.get(x[f]) || 0) - (rank.get(y[f]) || 0);
+    RESULT.sort(byRank('Exchange/Wallet Name')); WALLETS.sort(byRank('wallet'));
+    if (STOP) throw new Error('Stopped');
+    if (failed) throw failed;
+    await enrich(opt); if (STOP) throw new Error('Stopped');
+    await polymarketNames(); if (STOP) throw new Error('Stopped');
+    RESUME = null; await pagesClear();
     log('Done.', 'g');
-  } catch (e) { log(e.message === 'Stopped' ? 'Stopped — showing what was fetched so far.' : 'Error: ' + e.message, e.message === 'Stopped' ? 'w' : 'e'); }
-  $('scan').disabled = false; $('run').disabled = false; $('stop').disabled = true; $('xlsx').disabled = !RESULT.length;
+  } catch (e) { log(e.message === 'Stopped' ? 'Stopped — showing what was fetched so far. Click ▶ Continue fetching to go on from here — also later, after closing the page or the computer.' : 'Error: ' + e.message, e.message === 'Stopped' ? 'w' : 'e'); }
+  setBusy(false);
   render();
   RESTORED = null; saveLast();
 }
@@ -1334,6 +1557,7 @@ async function polymarketNames() {
       if (part.every(id => info.has(id))) break;
     }
   }
+  if (STOP) return; // named when the run is continued
   const code = o => String(o).toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 12) || 'OUT';
   let named = 0;
   for (const r of rows) {
@@ -1415,19 +1639,29 @@ async function enrich(opt) {
   const exps = EXPLORERS.filter(x => $('ex_' + x.id)?.checked); if (!exps.length || !RESULT.length) return;
   const notes = new Map(); // lowercased tx hash -> [{cat, comment}]
   const addrs = new Map(); SCAN.forEach(e => { if (e.det.family && e.items.some(x => x.sel)) addrs.set(e.det.addr, e.det.family); });
-  for (const ex of exps) for (const [a, fam] of addrs) {
-    if (!ex.families.includes(fam) || STOP || ex.post) continue;
-    // skip a service that found nothing (or did not answer) for this address during the scan
-    const sc = SCAN.find(e => e.det.addr === a)?.explorers?.find(e => e.ex.id === ex.id);
-    if (sc && (sc.count === 0 || sc.count === '0' || /^⚠/.test(String(sc.count)))) continue;
-    if (ex.key && !opt[ex.key]) continue;
-    try {
-      log(`▶ ${ex.name}: ${short(a)}…`);
-      const list = await ex.fetch(a, opt);
-      list.forEach(n => { if (!n.hash) return; const k = hkey(n.hash); if (!notes.has(k)) notes.set(k, []); notes.get(k).push(n); });
-      log(`   ${ex.name}: ${list.length} record(s)`, 'g');
-    } catch (e) { log(`   ${ex.name}: ${e.message.slice(0, 100)}`, 'w'); }
-  }
+  // All services are asked side by side, each one address at a time. One that does not answer twice in a row is left out.
+  const asked = exps.filter(ex => !ex.post && (!ex.key || opt[ex.key]));
+  if (asked.length) log(`▶ Extra details: asking ${asked.map(x => x.name).join(', ')}…`);
+  const found = await Promise.all(asked.map(async ex => {
+    const lists = []; let silent = 0, recs = 0, n = 0;
+    for (const [a, fam] of addrs) {
+      if (!ex.families.includes(fam)) continue;
+      if (STOP || silent >= 2) break;
+      // skip a service that found nothing (or did not answer) for this address during the scan
+      const sc = SCAN.find(e => e.det.addr === a)?.explorers?.find(e => e.ex.id === ex.id);
+      if (sc && (sc.count === 0 || sc.count === '0' || /^⚠/.test(String(sc.count)))) continue;
+      if (!sc) { // the scan did not wait for this service: ask now, briefly, whether it knows this address
+        try { const c = await Promise.race([ex.scan(a, opt), sleep(20000).then(() => { throw new Error('no answer in 20 s'); })]); silent = 0; if (!c || c === '0') continue; }
+        catch (e) { if (STOP) break; silent++; log(`   ⚠ ${ex.name}: ${e.message.slice(0, 60)} for ${short(a)}${silent >= 2 ? ' — service left out of this run' : ''}. Its extra details may be missing.`, 'w'); if (silent < 2) await sleepStop(3000); continue; }
+      }
+      try { const list = await ex.fetch(a, opt); lists.push(list); recs += list.length; n++; }
+      catch (e) { if (!STOP) log(`   ${ex.name}: ${short(a)}: ${e.message.slice(0, 100)}`, 'w'); }
+    }
+    if (n && !STOP) log(`   ${ex.name}: ${recs.toLocaleString()} record(s) for ${n} address(es)`, 'g');
+    return lists;
+  }));
+  found.flat().forEach(list => list.forEach(n => { if (!n.hash) return; const k = hkey(n.hash); if (!notes.has(k)) notes.set(k, []); notes.get(k).push(n); }));
+  if (STOP) return; // nothing changed yet: done in full when the run is continued
   // Records with apply() (THORChain) rewrite the row themselves, in two passes; the rest add a comment / better category.
   const ctx = {done: new Set(), thorRun: new Set([...addrs].filter(([a, f]) => f === 'thor' || f === 'evm').map(([a]) => lc(a)))};
   const hits = new Set();
@@ -1546,12 +1780,32 @@ function idb(mode, fn) {
     rq.onsuccess = () => { const db = rq.result, tx = db.transaction(DB_STORE, mode), st = tx.objectStore(DB_STORE); let out; const r = fn(st); if (r) r.onsuccess = () => { out = r.result; }; tx.oncomplete = () => { db.close(); res(out); }; tx.onerror = () => { db.close(); rej(tx.error); }; };
   });
 }
-const packScan = () => SCAN.map(e => ({input: e.input, det: e.det, items: e.items.map(x => ({chain: x.chain.id, addr: x.addr, status: x.status, count: x.count, note: x.note, sel: x.sel})), explorers: e.explorers.map(x => ({ex: x.ex.id, count: x.count}))}));
-const unpackScan = list => (list || []).map(e => ({input: e.input, det: e.det, items: e.items.map(x => ({...x, chain: ALL_CHAINS.find(c => c.id === x.chain)})).filter(x => x.chain), explorers: e.explorers.map(x => ({...x, ex: EXPLORERS.find(c => c.id === x.ex)})).filter(x => x.ex)}));
+const packScan = () => SCAN.map(e => ({input: e.input, det: e.det, done: e.done, items: e.items.map(x => ({chain: x.chain.id, addr: x.addr, status: x.status, count: x.count, note: x.note, sel: x.sel})), explorers: e.explorers.map(x => ({ex: x.ex.id, count: x.count}))}));
+const allChainsNow = () => ALL_CHAINS.concat(selectedChains().filter(c => c.id.startsWith('c_')));
+const unpackScan = list => { const pool = allChainsNow(); return (list || []).map(e => ({input: e.input, det: e.det, done: e.done, items: e.items.map(x => ({...x, chain: pool.find(c => c.id === x.chain)})).filter(x => x.chain), explorers: e.explorers.map(x => ({...x, ex: EXPLORERS.find(c => c.id === x.ex)})).filter(x => x.ex)})); };
+
+/* Unfinished work ("Continue"). Saved while it runs, so it also survives a closed tab, a crash or a shutdown.
+   'resume' = what is left to do + the scan; 'run' = the rows; 'page|…' = explorer pages of the wallet being fetched.
+   scan:  {phase:'scan', inputs, chains, exps, thenRun, form}
+   fetch: {phase:'fetch', done:[chain|address…], cur:{chain|address: asOf}, fresh, form} */
+let RESUME = null, PAGES_OK = true, CP_LAST = 0, CP_COST = 0;
+const putResume = st => RESUME ? st.put({resume: RESUME, scan: packScan(), addrs: LAST_ADDRS || $('addrs').value, savedAt: Date.now()}, 'resume') : st.delete('resume');
+const putRun = st => st.put({savedAt: Date.now(), addrs: LAST_ADDRS || $('addrs').value, scan: packScan(), result: RESULT, wallets: WALLETS}, 'run');
+async function saveResume() { try { await idb('readwrite', putResume); } catch {} }
+// Rows and the list of finished wallets are written together. Not after every small wallet: saving a big result takes a moment.
+async function checkpoint() {
+  const t0 = Date.now(); if (t0 - CP_LAST < Math.max(3000, CP_COST * 20)) return;
+  try { await idb('readwrite', st => { putRun(st); putResume(st); }); } catch {}
+  CP_LAST = Date.now(); CP_COST = CP_LAST - t0;
+}
+const pageRange = (key = '') => IDBKeyRange.bound('page|' + key, 'page|' + key + '￿');
+async function pageGet(k, pg) { if (!pg) return null; try { const j = await idb('readonly', st => st.get(k)); if (j) pg.used++; return j || null; } catch { return null; } }
+async function pagePut(k, j, pg) { if (!pg || !PAGES_OK) return; try { await idb('readwrite', st => st.put(j, k)); } catch { PAGES_OK = false; } }
+async function pagesClear(key) { try { await idb('readwrite', st => st.delete(pageRange(key ? key + '|' : ''))); } catch {} }
 async function saveLast() {
-  if (!RESULT.length) return;
+  if (!RESULT.length && !RESUME?.done?.length) return saveResume();
   FORM_CLEARED = false; saveForm();
-  try { await idb('readwrite', st => st.put({savedAt: Date.now(), addrs: LAST_ADDRS || $('addrs').value, scan: packScan(), result: RESULT, wallets: WALLETS}, 'run')); }
+  try { await idb('readwrite', st => { putRun(st); putResume(st); }); }
   catch (e) { log('Could not save the results in this browser (' + (e?.message || 'storage blocked') + '). They are still on screen; download the Excel to keep them.', 'w'); }
 }
 const addrSet = t => [...new Set(String(t || '').split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean))].sort().join('|');
@@ -1565,21 +1819,28 @@ function restoredNote() {
   return fmtSaved(RESTORED.savedAt);
 }
 async function restoreLast() {
-  let d; try { d = await idb('readonly', st => st.get('run')); } catch { return; }
-  if (!d || !d.result?.length || RESULT.length) return;
+  let d, u; try { d = await idb('readonly', st => st.get('run')); u = await idb('readonly', st => st.get('resume')); } catch { return; }
+  if (RESULT.length || SCAN.length || $('stop').dataset.mode === 'stop') return; // the user already started something
+  if (u?.resume && !d?.result?.length) d = {result: [], wallets: d?.wallets, scan: u.scan, addrs: u.addrs, savedAt: u.savedAt};
+  if (!d || (!d.result?.length && !u?.resume)) return;
   RESULT = d.result; WALLETS = d.wallets || []; SCAN = unpackScan(d.scan); RESTORED = {savedAt: d.savedAt, addrs: d.addrs}; LAST_ADDRS = d.addrs || '';
   if (!$('addrs').value.trim()) $('addrs').value = d.addrs || '';
-  renderScan(); render();
-  $('run').disabled = !SCAN.some(e => e.items.some(x => x.sel)); $('xlsx').disabled = false;
+  if (u?.resume) { RESUME = u.resume; SCAN = unpackScan(u.scan); LAST_ADDRS = RESUME.phase === 'fetch' ? u.addrs || '' : LAST_ADDRS; }
+  renderScan(); render(); setBusy(false);
   const n = WALLETS.filter(w => w.wallet !== '—').length;
   $('log').textContent = '';
-  log(`Restored your last results: ${RESULT.length.toLocaleString()} rows from ${n} wallet/chain pair(s), fetched ${fmtSaved(d.savedAt)}.`, 'g');
-  log('View transactions and Download Excel work right away. Click ↻ Refresh data to fetch the latest transactions, or Clear saved data to remove them from this browser.');
+  if (RESUME) {
+    const all = new Set(SCAN.flatMap(e => e.items.filter(x => x.sel).map(x => x.chain.name + '|' + lc(x.addr)))).size;
+    log(RESUME.phase === 'scan' ? `⏸ Your last scan did not finish (${SCAN.filter(e => e.done).length} of ${RESUME.inputs.length} address(es) checked). Click ▶ Continue scanning to check the rest.`
+      : `⏸ Your last fetch did not finish (${RESUME.done.length} of ${all} wallet/chain pairs done). Click ▶ Continue fetching to get the rest.`, 'w');
+  }
+  if (RESULT.length) log(`Restored your last results: ${RESULT.length.toLocaleString()} rows from ${n} wallet/chain pair(s), fetched ${fmtSaved(d.savedAt)}.`, 'g');
+  if (RESULT.length) log('View transactions and Download Excel work right away. Click ↻ Refresh data to fetch the latest transactions, or Clear saved data to remove them from this browser.');
 }
 async function refreshData() {
   if (!$('addrs').value.trim()) { log('Enter at least one wallet address.', 'e'); return; }
   const same = RESTORED ? addrSet($('addrs').value) === addrSet(RESTORED.addrs) : SCAN.length && addrSet($('addrs').value) === addrSet(SCAN.map(e => e.input).join('\n'));
-  if (!same || !SCAN.length) { await scan(); if (STOP || !SCAN.some(e => e.items.some(x => x.sel))) return; }
+  if (!same || !SCAN.length) { await scan({thenRun: true}); if (STOP || RESUME || !SCAN.some(e => e.items.some(x => x.sel))) return; }
   await run();
 }
 function askClear() {
@@ -1590,7 +1851,8 @@ function askClear() {
 }
 async function clearSaved() {
   try { localStorage.removeItem(FORM_KEY); } catch {}
-  try { await idb('readwrite', st => st.delete('run')); } catch {}
+  try { await idb('readwrite', st => { st.delete('run'); st.delete('resume'); st.delete(pageRange()); }); } catch {}
+  RESUME = null; setBusy(false);
   RESTORED = null; FORM_CLEARED = true;
   log('Saved addresses and results were removed from this browser.', 'g');
 }
@@ -1613,9 +1875,9 @@ function saveKeys() {
     const n = rows.filter(r => r.classList.contains('has')).length; $('keyCount').textContent = n ? `· ${n} of ${rows.length} entered` : '· none entered';
     const more = [...document.querySelectorAll('#moreKeys .keyrow')]; $('pc_keys').textContent = `${more.filter(r => r.classList.contains('has')).length} of ${more.length} entered`; };
   document.querySelectorAll('.keyrow input').forEach(i => i.addEventListener('input', keyStatus)); keyStatus();
-  $('scan').onclick = scan;
-  $('run').onclick = run;
-  $('stop').onclick = () => { STOP = true; };
+  $('scan').onclick = () => scan();
+  $('run').onclick = () => run();
+  $('stop').onclick = stopOrContinue;
   $('xlsx').onclick = exportXlsx;
   $('view').onclick = viewTransactions;
   // Paste from Excel / Google Sheets: keep only the rows you could see. Hidden or filtered-out rows between the

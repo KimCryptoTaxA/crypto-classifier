@@ -217,7 +217,7 @@ async function fetchEsplora(chain, base, addr, opt) {
   const txs = raw.map(t => ({hash: t.txid, ts: new Date(t.status.block_time * 1000), fee: (t.fee || 0) / 1e8,
     ins: t.vin.map(v => ({addr: v.prevout?.scriptpubkey_address || '', value: (v.prevout?.value || 0) / 1e8})),
     outs: t.vout.map(v => ({addr: v.scriptpubkey_address || '', value: (v.value || 0) / 1e8}))}));
-  return trimToCutoff(utxoBuckets(chain, txs, new Set([addr, ...(opt.ownBySameFamily || [])]), addr), cutoff);
+  return trimToCutoff(utxoBuckets(chain, txs, new Set([addr, ...(opt.ownBySameFamily || [])]), addr), cutoff, opt);
 }
 async function scanEsplora(base, addr) {
   const j = await getJSON(`${base}/address/${addr}`);
@@ -338,10 +338,10 @@ async function xpubAddresses(x, log2) {
 async function fetchXpubLocal(chain, x, opt) {
   const all = await xpubAddresses(x, typeof log === 'function' ? log : null);
   const used = all.filter(a => a.n > 0), own = new Set(all.map(a => a.addr));
-  log(`   xpub: ${used.length} used address(es) of ${all.length} checked.`);
+  (opt.log || log)(`   xpub: ${used.length} used address(es) of ${all.length} checked.`);
   const seen = new Map(); let cutoff = null, done = 0;
   for (const a of used) {
-    if (++done % 10 === 0) log(`   xpub: downloaded history of ${done} of ${used.length} addresses…`);
+    if (++done % 10 === 0) (opt.log || log)(`   xpub: downloaded history of ${done} of ${used.length} addresses…`);
     let last = null;
     for (let p = 0; p < opt.maxPages * 2; p++) {
       const j = await esploraGet(`/address/${a.addr}/txs${last ? '/chain/' + last : ''}`);
@@ -358,7 +358,7 @@ async function fetchXpubLocal(chain, x, opt) {
   const txs = [...seen.values()].map(t => ({hash: t.txid, ts: new Date(t.status.block_time * 1000), fee: (t.fee || 0) / 1e8,
     ins: t.vin.map(v => ({addr: v.prevout?.scriptpubkey_address || '', value: (v.prevout?.value || 0) / 1e8})),
     outs: t.vout.map(v => ({addr: v.scriptpubkey_address || '', value: (v.value || 0) / 1e8}))}));
-  return trimToCutoff(utxoBuckets(chain, txs, own, x), cutoff);
+  return trimToCutoff(utxoBuckets(chain, txs, own, x), cutoff, opt);
 }
 const BLOCKBOOK = 'https://btc1.trezor.io/api/v2';
 // An "xpub" may belong to any address type: wallets such as Ledger, Exodus or Electrum export SegWit accounts as xpub too.
@@ -374,7 +374,7 @@ async function xpubForms(x) {
 const XPUB_TYPE = f => /^tr\(/.test(f) ? 'Taproot (bc1p…)' : /^sh\(wpkh/.test(f) ? 'nested SegWit (3…)' : /^wpkh/.test(f) ? 'native SegWit (bc1q…)' : 'legacy (1…)';
 async function fetchXpub(chain, x, opt) {
   const forms = (await xpubForms(x)).map(f => f.form);
-  if (forms.length > 1 || (forms[0] && forms[0] !== x)) log(`   xpub address types with history: ${forms.map(XPUB_TYPE).join(', ')}`);
+  if (forms.length > 1 || (forms[0] && forms[0] !== x)) (opt.log || log)(`   xpub address types with history: ${forms.map(XPUB_TYPE).join(', ')}`);
   const all = []; for (const f of forms.length ? forms : [x]) all.push(...await fetchXpubForm(chain, f, opt, x));
   const seen = new Map(); all.forEach(b => { if (!seen.has(b.hash)) seen.set(b.hash, b); });
   return [...seen.values()];
@@ -392,7 +392,7 @@ async function fetchXpubForm(chain, x, opt, me = x) {
   }
   const mark = io => { const a = io.addresses?.[0] || ''; if (io.isOwn) own.add(a); return {addr: a, value: (+io.value || 0) / 1e8}; };
   const txs = raw.filter(t => t.blockTime).map(t => ({hash: t.txid, ts: new Date(t.blockTime * 1000), fee: (+t.fees || 0) / 1e8, ins: t.vin.map(mark), outs: t.vout.map(mark)}));
-  return trimToCutoff(utxoBuckets(chain, txs, own, me), cutoff);
+  return trimToCutoff(utxoBuckets(chain, txs, own, me), cutoff, opt);
 }
 /* ---------- Mina Protocol (Blockberry API — the data behind Minascan; free API key) ---------- */
 const BLOCKBERRY_MINA = 'https://api.blockberry.one/mina-mainnet/v1';
@@ -432,12 +432,12 @@ async function fetchMina(chain, addr, opt) {
   // zkApp transactions (e.g. Auro Wallet's batch staking payouts since Dec 2024) are listed separately; their amounts are per-account balance changes in the detail.
   const MINA_TOKEN = 'wSHV2S4qX9jFsLjQo8r1BsMLH2ZRKsZx6EJd1sbozGPieEC4Jf';
   for (let p = 0; p < opt.maxPages; p++) {
-    let j; try { j = await minaGet(`/zkapps/accounts/${addr}/txs?page=${p}&size=50&orderBy=DESC&sortBy=AGE`, key); } catch (e) { log(`   Mina zkApp transactions unavailable (${String(e.message).slice(0, 60)}) — payment rows only.`, 'w'); break; }
+    let j; try { j = await minaGet(`/zkapps/accounts/${addr}/txs?page=${p}&size=50&orderBy=DESC&sortBy=AGE`, key); } catch (e) { (opt.log || log)(`   Mina zkApp transactions unavailable (${String(e.message).slice(0, 60)}) — payment rows only.`, 'w'); break; }
     const list = j.data || j.content || []; let older = false;
     for (const z of list) {
       const h = z.hash || z.txHash; if (!h || map.has(h)) continue;
       if (opt.from && +z.age < +opt.from) { older = true; continue; }
-      let d; try { d = await minaGet(`/zkapps/txs/${h}`, key); } catch (e) { log(`   could not read zkApp tx ${short(h)}: ${String(e.message).slice(0, 50)}`, 'w'); continue; }
+      let d; try { d = await minaGet(`/zkapps/txs/${h}`, key); } catch (e) { (opt.log || log)(`   could not read zkApp tx ${short(h)}: ${String(e.message).slice(0, 50)}`, 'w'); continue; }
       const mine = (d.updatedAccounts || []).filter(u => u.accountAddress === addr && (!u.tokenId || u.tokenId === MINA_TOKEN));
       const change = mine.reduce((t, u) => t + (+u.totalBalanceChange || 0), 0), payer = d.feePayerAddress === addr;
       const b = bucket(map, h); b.ts = new Date(+d.timestamp || +z.age); b.ok = !/fail/i.test(d.txStatus || z.status || ''); b.initKnown = true; b.toIsContract = false;
@@ -466,7 +466,7 @@ async function fetchMina(chain, addr, opt) {
     b.legs = []; b.preRows = [{type: 'Staking', cat: byMemo ? 'Staking Rewards' : 'Staking Rewards (pool payout — review)', buy: natLeg(chain, 'in', m.amt, m.from), sell: null, lp: '',
       comment: byMemo ? `Staking reward paid by ${short(m.from)}${m.memo ? ` (memo: ${m.memo.slice(0, 40)})` : ''}.` : `${short(m.from)} paid this account ${payers[m.from]} times after it delegated — looks like staking-pool payouts. Please review.`}];
   }
-  return trimToCutoff(all.filter(b => b.ts && !isNaN(b.ts)), cutoff);
+  return trimToCutoff(all.filter(b => b.ts && !isNaN(b.ts)), cutoff, opt);
 }
 
 /* ---------- Stacks (Hiro API — free, no key) ---------- */
@@ -529,10 +529,10 @@ async function fetchStacks(chain, addr, opt) {
     if (!list.length || (p + 1) * 50 >= +j.total) break;
     const ts = list[list.length - 1].tx.block_time_iso; if (opt.from && ts && new Date(ts) < opt.from) break;
     if (p === opt.maxPages - 1 && ts) cutoff = new Date(ts);
-    if (p && p % 4 === 0) log(`   Stacks: ${n.toLocaleString()} of ${(+j.total).toLocaleString()} transactions…`);
+    if (p && p % 4 === 0) (opt.log || log)(`   Stacks: ${n.toLocaleString()} of ${(+j.total).toLocaleString()} transactions…`);
     await sleep(250);
   }
-  return trimToCutoff([...map.values()].filter(b => b.ts && !isNaN(b.ts)), cutoff);
+  return trimToCutoff([...map.values()].filter(b => b.ts && !isNaN(b.ts)), cutoff, opt);
 }
 
 /* ---------- Constellation DAG (block explorer API — free, no key) ---------- */
@@ -554,14 +554,14 @@ async function fetchDag(chain, addr, opt) {
     if (p === opt.maxPages - 1) cutoff = new Date(ts);
     await sleep(200);
   }
-  const out = trimToCutoff([...map.values()].filter(b => b.ts && !isNaN(b.ts)), cutoff);
+  const out = trimToCutoff([...map.values()].filter(b => b.ts && !isNaN(b.ts)), cutoff, opt);
   // Node/validator rewards and balances carried over from the 2021 network upgrade arrive without transactions: say how much is unexplained
   if (!cutoff && !opt.from && !opt.to) try {
     const bal = (+(await getJSON(`${DAG_BE}/addresses/${addr}/balance`)).data?.balance || 0) / 1e8;
     const net = out.reduce((t, b) => t + b.legs.reduce((u, l) => u + (l.dir === 'in' ? l.amount : -l.amount), 0) - (b.from === addr ? b.fee || 0 : 0), 0);
     const gap = Math.round((bal - net) * 1e8) / 1e8;
-    if (Math.abs(gap) >= 0.0001) log(`   ⚠ DAG: the transactions explain ${fmtNum(net)} DAG but the balance is ${fmtNum(bal)} DAG — ${fmtNum(gap)} DAG arrived without a transaction (node/validator rewards, or a balance carried over from the 2021 network upgrade). These are not listed: check the wallet on dagexplorer.io and add them by hand if needed.`, 'w');
-    else log(`   DAG: transactions match the balance (${fmtNum(bal)} DAG).`);
+    if (Math.abs(gap) >= 0.0001) (opt.log || log)(`   ⚠ DAG: the transactions explain ${fmtNum(net)} DAG but the balance is ${fmtNum(bal)} DAG — ${fmtNum(gap)} DAG arrived without a transaction (node/validator rewards, or a balance carried over from the 2021 network upgrade). These are not listed: check the wallet on dagexplorer.io and add them by hand if needed.`, 'w');
+    else (opt.log || log)(`   DAG: transactions match the balance (${fmtNum(bal)} DAG).`);
   } catch (e) {}
   return out;
 }
@@ -579,7 +579,7 @@ async function vcPages(path, opt, label, stopTs) {
     if (!list.length || !j.pagination?.hasNext) return {out, cut: null};
     const ts = +list[list.length - 1].blockTimestamp * 1000; if (stopTs && ts < stopTs) return {out, cut: null};
     if (p === opt.maxPages - 1) return {out, cut: new Date(ts)};
-    if (p && p % 10 === 0) log(`   VeChain: ${out.length.toLocaleString()} ${label} so far…`);
+    if (p && p % 10 === 0) (opt.log || log)(`   VeChain: ${out.length.toLocaleString()} ${label} so far…`);
     await sleep(150);
   }
   return {out, cut: null};
@@ -626,14 +626,14 @@ async function fetchVechain(chain, addr, opt) {
       b.method = String(e.eventName || 'swap').toLowerCase().replace(/_/g, ' ');
     }
   }
-  const all = trimToCutoff([...map.values()].filter(b => b.ts && !isNaN(b.ts)), cutoff);
+  const all = trimToCutoff([...map.values()].filter(b => b.ts && !isNaN(b.ts)), cutoff, opt);
   // Holding VET generates VTHO with no transaction: report how much VTHO the transactions do not explain
   if (!cutoff && !opt.from && !opt.to) try {
     const acc = await getJSON(`${VC_NODE}/accounts/${addr}`), sum = (sym) => all.reduce((t, b) => t + b.legs.filter(l => l.sym === sym && (sym === 'VET' ? l.kind === 'native' : l.token === VTHO)).reduce((u, l) => u + (l.dir === 'in' ? l.amount : -l.amount), 0) - (sym === 'VTHO' && b.from === addr && b.feeCur === 'VTHO' ? b.fee || 0 : 0), 0);
     const vet = Number(BigInt(acc.balance || '0x0')) / 1e18, vtho = Number(BigInt(acc.energy || '0x0')) / 1e18, nv = sum('VET'), nt = sum('VTHO');
-    if (Math.abs(vet - nv) >= 0.0001) log(`   ⚠ VeChain: transactions explain ${fmtNum(nv)} VET but the balance is ${fmtNum(vet)} VET — please check on vechainstats.com.`, 'w');
-    const gap = vtho - nt; if (Math.abs(gap) >= 0.0001) log(`   ℹ VeChain: ${fmtNum(gap)} VTHO is not explained by transactions — VTHO generated by holding VET (no transaction is created for it)${gap < 0 ? '; negative means fees of transactions the indexer does not list' : ''}. Not added as rows.`, gap < 0 ? 'w' : '');
-    else log(`   VeChain: VET and VTHO match the balances (${fmtNum(vet)} VET, ${fmtNum(vtho)} VTHO).`);
+    if (Math.abs(vet - nv) >= 0.0001) (opt.log || log)(`   ⚠ VeChain: transactions explain ${fmtNum(nv)} VET but the balance is ${fmtNum(vet)} VET — please check on vechainstats.com.`, 'w');
+    const gap = vtho - nt; if (Math.abs(gap) >= 0.0001) (opt.log || log)(`   ℹ VeChain: ${fmtNum(gap)} VTHO is not explained by transactions — VTHO generated by holding VET (no transaction is created for it)${gap < 0 ? '; negative means fees of transactions the indexer does not list' : ''}. Not added as rows.`, gap < 0 ? 'w' : '');
+    else (opt.log || log)(`   VeChain: VET and VTHO match the balances (${fmtNum(vet)} VET, ${fmtNum(vtho)} VTHO).`);
   } catch (e) {}
   return all;
 }
@@ -690,10 +690,10 @@ async function fetchIcp(chain, acct, opt) {
     if (list.length < LIM || (p + 1) * LIM >= +j.total) break;
     const ts = +list[list.length - 1].created_at * 1000; if (opt.from && ts < +opt.from) break;
     if (p === opt.maxPages - 1) cutoff = new Date(ts);
-    if (p && p % 10 === 0) log(`   ICP: ${((p + 1) * LIM).toLocaleString()} of ${(+j.total).toLocaleString()} transactions…`);
+    if (p && p % 10 === 0) (opt.log || log)(`   ICP: ${((p + 1) * LIM).toLocaleString()} of ${(+j.total).toLocaleString()} transactions…`);
     await sleep(200);
   }
-  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff);
+  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff, opt);
 }
 
 /* ---------- Kaspa (api.kaspa.org — free, no key). UTXO model like Bitcoin; amounts in sompi (1e8). ---------- */
@@ -712,7 +712,7 @@ async function fetchKaspa(chain, addr, opt) {
     if (opt.from && ts < +opt.from) break;
     if (p === opt.maxPages - 1) { cutoff = new Date(ts); break; }
     before = next;
-    if (p && p % 5 === 0) log(`   Kaspa: ${raw.length.toLocaleString()} transactions so far…`);
+    if (p && p % 5 === 0) (opt.log || log)(`   Kaspa: ${raw.length.toLocaleString()} transactions so far…`);
     await sleep(250);
   }
   const seen = new Set();
@@ -734,7 +734,7 @@ async function fetchKaspa(chain, addr, opt) {
   }
   // Mining rewards arrive as coinbase transactions (no inputs)
   for (const b of buckets) { const t = txs.find(x => x.hash === b.hash); if (t && !t.ins.length && b.legs.length) { b.method = 'mining reward'; b.preRows = [{type: 'Mining', cat: 'Mining Reward', buy: b.legs[0], sell: null, lp: '', comment: `Kaspa block reward (coinbase) of ${b.legs[0].amount} KAS.`}]; b.legs = []; } }
-  return trimToCutoff(buckets, cutoff);
+  return trimToCutoff(buckets, cutoff, opt);
 }
 async function fetchDoge(chain, addr, opt) {
   const raw = []; let before = null, cutoff = null;
@@ -750,7 +750,7 @@ async function fetchDoge(chain, addr, opt) {
   const txs = raw.map(t => ({hash: t.hash, ts: new Date(t.confirmed), fee: (t.fees || 0) / 1e8,
     ins: (t.inputs || []).map(i => ({addr: i.addresses?.[0] || '', value: (i.output_value || 0) / 1e8})),
     outs: (t.outputs || []).map(o => ({addr: o.addresses?.[0] || '', value: (o.value || 0) / 1e8}))}));
-  return trimToCutoff(utxoBuckets(chain, txs, new Set([addr]), addr), cutoff);
+  return trimToCutoff(utxoBuckets(chain, txs, new Set([addr]), addr), cutoff, opt);
 }
 
 /* ---------- Solana (Helius) ---------- */
@@ -777,7 +777,7 @@ async function fetchSolana(chain, addr, opt) {
   const meta = {}; const ids = [...mints];
   for (let i = 0; i < ids.length; i += 1000) {
     try { const r = await heliusRpc(key, 'getAssetBatch', {ids: ids.slice(i, i + 1000)}); (r.result || []).forEach(a => { if (a) meta[a.id] = a; }); }
-    catch (e) { log(`   ⚠ Solana token names unavailable (${e.message.slice(0, 60)})`, 'w'); }
+    catch (e) { (opt.log || log)(`   ⚠ Solana token names unavailable (${e.message.slice(0, 60)})`, 'w'); }
   }
   const map = new Map();
   for (const t of all) {
@@ -810,7 +810,7 @@ async function fetchSolana(chain, addr, opt) {
       if (c.oldLeafOwner === addr && c.newLeafOwner !== addr) b.legs.push({dir: 'out', amount: 1, sym: 'cNFT', name: '', token: c.assetId, kind: 'NFT', id: short(c.assetId), cp: c.newLeafOwner || ''});
     });
   }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- Tron (TronGrid) ---------- */
@@ -870,7 +870,7 @@ async function fetchTron(chain, addr, opt) {
   }
   // A contract call on the token contract itself is just a token transfer.
   for (const b of map.values()) if (b.method === 'contract call' && b.legs.length && b.legs.every(l => l.kind === 'TRC-20' && l.token === b.to)) b.method = 'transfer';
-  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff);
+  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff, opt);
 }
 
 /* ---------- Cosmos (public REST via cosmos.directory) ---------- */
@@ -963,10 +963,10 @@ async function celeniumTxs(chain, addr, opt, seen) {
     seen.set(t.hash, {txhash: t.hash, timestamp: t.time, code: t.status === 'success' ? 0 : 1,
       tx: {body: {messages: msgs, memo: t.memo || ''}, auth_info: {fee: {amount: +t.fee ? [{denom: chain.denom, amount: String(t.fee)}] : []}}},
       events: evs.map(e => ({type: e.type, attributes: Object.entries(e.data || {}).map(([key, value]) => ({key, value: String(value)}))}))});
-    n++; if (n % 50 === 0) log(`   Celestia: ${n.toLocaleString()} of ${txs.size.toLocaleString()} transactions read…`);
+    n++; if (n % 50 === 0) (opt.log || log)(`   Celestia: ${n.toLocaleString()} of ${txs.size.toLocaleString()} transactions read…`);
   }
   // accounts that existed at Celestia's launch (genesis allocation / airdrop) start with a balance that has no transaction
-  try { const a = await celeniumGet(`/address/${addr}`); if (+a.first_height === 0 && !opt.from) log(`   ℹ Celestia: this address existed at Celestia's launch (Oct 2023) — any genesis allocation or airdrop it got has no transaction and is not listed.`, 'w'); } catch (e) {}
+  try { const a = await celeniumGet(`/address/${addr}`); if (+a.first_height === 0 && !opt.from) (opt.log || log)(`   ℹ Celestia: this address existed at Celestia's launch (Oct 2023) — any genesis allocation or airdrop it got has no transaction and is not listed.`, 'w'); } catch (e) {}
   return cutoff;
 }
 async function fetchCosmos(chain, addr, opt) {
@@ -974,7 +974,7 @@ async function fetchCosmos(chain, addr, opt) {
   let celOk = false;
   if (chain.id === 'tia') {
     try { cutoff = await celeniumTxs(chain, addr, opt, seen); celOk = true; }
-    catch (e) { log(`   ⚠ Celestia: Celenium unavailable (${String(e.message).slice(0, 60)}) — using public nodes (recent history only).`, 'w'); seen.clear(); }
+    catch (e) { (opt.log || log)(`   ⚠ Celestia: Celenium unavailable (${String(e.message).slice(0, 60)}) — using public nodes (recent history only).`, 'w'); seen.clear(); }
   }
   const url = (base, q, page, legacy) => legacy ? `${base}/cosmos/tx/v1beta1/txs?events=${encodeURIComponent(q)}&pagination.limit=50&pagination.offset=${(page - 1) * 50}&order_by=ORDER_BY_DESC`
                                                 : `${base}/cosmos/tx/v1beta1/txs?query=${encodeURIComponent(q)}&page=${page}&limit=50&order_by=ORDER_BY_DESC`;
@@ -986,12 +986,12 @@ async function fetchCosmos(chain, addr, opt) {
       for (const t of tries) if (t.status === 'fulfilled' && (!best || t.value.n > best.n)) best = {...t.value, legacy};
       if (best) break;
     }
-    if (!best) { log(`   ⚠ ${chain.name}: no node answered the "${q.split('=')[0]}" search — some transactions may be missing.`, 'w'); continue; }
+    if (!best) { (opt.log || log)(`   ⚠ ${chain.name}: no node answered the "${q.split('=')[0]}" search — some transactions may be missing.`, 'w'); continue; }
     let list = best.j.tx_responses || [];
     for (let page = 1; page <= opt.maxPages; page++) {
       if (page > 1) {
         try { list = (await getJSON(url(best.base, q, page, best.legacy))).tx_responses || []; }
-        catch (e) { log(`   ⚠ ${chain.name}: stopped at page ${page} (${String(e.message).slice(0, 50)}) — older transactions may be missing.`, 'w'); break; }
+        catch (e) { (opt.log || log)(`   ⚠ ${chain.name}: stopped at page ${page} (${String(e.message).slice(0, 50)}) — older transactions may be missing.`, 'w'); break; }
       }
       list.forEach(r => seen.set(r.txhash, r));
       if (list.length < 50) break;
@@ -1001,10 +1001,10 @@ async function fetchCosmos(chain, addr, opt) {
       await sleep(250);
     }
   }
-  if (celOk) log(`   Celestia: full history from Celenium (${seen.size.toLocaleString()} transactions).`); else if (seen.size && !cutoff) { // free nodes prune old blocks (Cosmos Hub keeps months, Osmosis about a week, Celestia about a day)
+  if (celOk) (opt.log || log)(`   Celestia: full history from Celenium (${seen.size.toLocaleString()} transactions).`); else if (seen.size && !cutoff) { // free nodes prune old blocks (Cosmos Hub keeps months, Osmosis about a week, Celestia about a day)
     const oldest = new Date(Math.min(...[...seen.values()].map(r => +new Date(r.timestamp))));
-    log(`   ℹ ${chain.name}: oldest transaction the free nodes still have is ${oldest.toISOString().slice(0, 10)}. Public nodes delete old history, so anything before that is NOT included — check the wallet on mintscan.io.`, 'w');
-  } else if (!seen.size) log(`   ℹ ${chain.name}: no transactions found. Public nodes delete old history (Osmosis/Celestia keep only days), so older activity may exist — check the wallet on mintscan.io.`, 'w');
+    (opt.log || log)(`   ℹ ${chain.name}: oldest transaction the free nodes still have is ${oldest.toISOString().slice(0, 10)}. Public nodes delete old history, so anything before that is NOT included — check the wallet on mintscan.io.`, 'w');
+  } else if (!seen.size) (opt.log || log)(`   ℹ ${chain.name}: no transactions found. Public nodes delete old history (Osmosis/Celestia keep only days), so older activity may exist — check the wallet on mintscan.io.`, 'w');
   const map = new Map();
   for (const r of seen.values()) {
     const b = bucket(map, r.txhash); b.ts = new Date(r.timestamp); b.ok = r.code === 0; b.initKnown = true;
@@ -1072,7 +1072,7 @@ async function fetchCosmos(chain, addr, opt) {
     }
     if (types.includes('MsgUndelegate')) b.desc = 'Unbonded tokens return automatically after the unbonding period (no separate transaction).';
   }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- TON (tonapi.io) ---------- */
@@ -1134,7 +1134,7 @@ async function fetchTon(chain, addr, opt) {
       }
     }
   }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- XRP Ledger ---------- */
@@ -1195,7 +1195,7 @@ async function fetchXrp(chain, addr, opt) {
     const n = names[b.to] || names[b.from]; if (n && !b.toName) b.toName = n;
     b.desc = 'Bithomp: https://bithomp.com/explorer/' + b.hash;
   }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- Cardano (Koios, through the helper) ---------- */
@@ -1249,7 +1249,7 @@ async function fetchCardano(chain, addr, opt) {
     }
     await sleep(300);
   }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- Stellar (Horizon + StellarExpert directory) ---------- */
@@ -1296,7 +1296,7 @@ async function fetchStellar(chain, addr, opt) {
       const t0 = Date.parse(eL.closed_at), t1 = Date.parse(lL.closed_at), perLedger = (t1 - t0) / Math.max(1, latest - elder);
       if (ledger > 0 && ledger < elder) created = new Date(t0 - (elder - ledger) * perLedger);
     } catch (e) {}
-    log(`   ⚠ Stellar: the free Stellar servers only keep about 1 year of history — nothing before ${oldest} was found for this account${created ? ` (account created around ${created.toISOString().slice(0, 7)})` : ''}. Older transactions are missing; check them on stellar.expert.`, 'w');
+    (opt.log || log)(`   ⚠ Stellar: the free Stellar servers only keep about 1 year of history — nothing before ${oldest} was found for this account${created ? ` (account created around ${created.toISOString().slice(0, 7)})` : ''}. Older transactions are missing; check them on stellar.expert.`, 'w');
   }
   const effects = await pages('effects');
   const opOf = e => BigInt(e.id.split('-')[0]).toString();
@@ -1344,7 +1344,7 @@ async function fetchStellar(chain, addr, opt) {
     for (const l of b.legs) { const d = dir[l.cp]; if (d) { labelLeg(l, d.name, d.tags); if ((d.tags || []).some(t => /malicious|unsafe|scam|phishing/.test(t))) { l.spam = true; b.flags.push(`StellarExpert tags ${d.name || short(l.cp)} as ${d.tags.join('/')}`); } } }
     const d = dir[b.to !== addr ? b.to : ''] || dir[b.from !== addr ? b.from : '']; if (d && !b.toName) b.toName = d.name + (d.tags?.length ? ` (${d.tags.join(', ')})` : '');
   }
-  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff);
+  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff, opt);
 }
 
 /* ---------- Hedera (Mirror Node) ---------- */
@@ -1408,7 +1408,7 @@ async function fetchHedera(chain, addr, opt) {
     b.preRows = [];
     if (reward > 0) { const leg = natLeg(chain, 'in', reward / 1e8, '0.0.800'); b.preRows.push({type: 'Staking', cat: 'Staking Rewards', buy: leg, sell: null, lp: '', comment: `Hedera staking reward paid out with this transaction: ${legStr(leg)}.`}); }
   }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- Algorand (Nodely indexer) ---------- */
@@ -1466,7 +1466,7 @@ async function fetchAlgorand(chain, addr, opt) {
     if (t['tx-type'] === 'acfg' && t.sender === addr) b.noValue = {cat: 'Asset Config', comment: 'Created or changed an Algorand asset. Fee only.'};
   }
   for (const b of map.values()) { if (b.optin && !b.legs.length && !b.noValue) b.noValue = {cat: 'Asset Opt-in', comment: 'Opted in to an Algorand asset (lets this account hold it). Fee only.'}; b.typesText = (b.types || []).join(', '); }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- Filecoin (Filfox) ---------- */
@@ -1492,7 +1492,7 @@ async function fetchFilecoin(chain, addr, opt) {
     if (v) b.legs.push({...natLeg(chain, v > 0 ? 'in' : 'out', Math.abs(v), cp), cpName: (v < 0 ? t.toTag : t.fromTag)?.name});
   }
   for (const b of map.values()) if (b.from === addr && !b.legs.length) b.noValue = {cat: 'Contract Interaction', comment: 'Message with no FIL transfer for this address (e.g. miner/actor operation). Fee only.'};
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- IOTA (Move-based mainnet) ---------- */
@@ -1543,7 +1543,7 @@ async function fetchIota(chain, addr, opt) {
     if (!b.legs.length && sender === addr && /stake/.test(b.method)) b.noValue = {cat: b.method === 'stake' ? 'Staking (Stake)' : 'Staking (Unstake)', comment: 'Staking operation with no IOTA balance change for this address. Fee only.'};
     if (b.method === 'unstake' && b.legs.some(l => l.dir === 'in')) b.desc = 'The amount returned includes staking rewards earned; compare with the original stake to split principal and rewards.';
   }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- Casper (CSPR.cloud, through the helper) ---------- */
@@ -1560,10 +1560,10 @@ async function fetchCasper(chain, pk, opt) {
       const ts = new Date(list[list.length - 1].timestamp);
       if (opt.from && ts < opt.from) break;
       if (p === limit) cut = ts;
-      if (what === 'rewards' && p % 10 === 0) log(`   Casper rewards: page ${p} of ${Math.min(j.page_count || p, limit)} (back to ${fmtDate(ts, $('utc').checked)})…`);
+      if (what === 'rewards' && p % 10 === 0) (opt.log || log)(`   Casper rewards: page ${p} of ${Math.min(j.page_count || p, limit)} (back to ${fmtDate(ts, $('utc').checked)})…`);
       await sleep(250);
     }
-    if (cut && what) log(`   ⚠ Casper ${what}: page limit reached, only ${what} from ${fmtDate(cut, $('utc').checked)} onward were fetched. Raise "Max pages" or set a From date.`, 'w');
+    if (cut && what) (opt.log || log)(`   ⚠ Casper ${what}: page limit reached, only ${what} from ${fmtDate(cut, $('utc').checked)} onward were fetched. Raise "Max pages" or set a From date.`, 'w');
     return {out, cut};
   };
   // The account's main purse and account hash identify its own transfers even when a public key is missing.
@@ -1611,10 +1611,10 @@ async function fetchCasper(chain, pk, opt) {
     b.preRows = [{type: 'Staking', cat: 'Staking Rewards', buy: leg, sell: null, lp: '', comment: `Delegation reward for era ${r.era_id} from validator ${v.slice(0, 10)}…${v.slice(-4)} (auto-compounded into your stake).`}];
     nRew++;
   }
-  log(`   Casper: ${deploys.out.length} deploys, ${transfers.out.length} transfers, ${rewards.out.length} reward payments → ${nRew} reward rows.`);
+  (opt.log || log)(`   Casper: ${deploys.out.length} deploys, ${transfers.out.length} transfers, ${rewards.out.length} reward payments → ${nRew} reward rows.`);
   const cutoff = [deploys.cut, transfers.cut].filter(Boolean).sort((a, b) => b - a)[0] || null;
   const all = [...map.values()].filter(b => b.ts);
-  return trimToCutoff(all.filter(b => !b.reward), cutoff).concat(all.filter(b => b.reward));
+  return trimToCutoff(all.filter(b => !b.reward), cutoff, opt).concat(all.filter(b => b.reward));
 }
 
 /* ---------- THORChain (Midgard public API — free, no key, browser-friendly) ---------- */
@@ -1734,7 +1734,7 @@ async function fetchThor(chain, addr, opt) {
     if (failed && b.from === A) rows.splice(0, rows.length, {type: 'Other Fee', cat: 'Failed Transaction', buy: null, sell: fee ? {...fee, kind: 'native'} : null, lp: '', comment: `Failed THORChain ${main.type}${md.reason ? ': ' + md.reason : ''}.`});
     if (rows.length) b.preRows = rows; else map.delete(id);
   }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- Polkadot & Kusama (Statescan — free, no key). History lives on the relay chain until the Asset Hub
@@ -1768,7 +1768,7 @@ async function fetchStatescan(chain, a, opt) {
     const mk = (ix, hash) => { const b = bucket(map, key(ix.blockHeight, ix.extrinsicIndex ?? ix.eventIndex)); if (!b.ts) { b.ts = new Date(ix.blockTime); b.url = ix.extrinsicIndex != null ? `${sd.site}/#/extrinsics/${ix.blockHeight}-${ix.extrinsicIndex}` : `${sd.site}/#/events/${ix.blockHeight}-${ix.eventIndex}`; b.toName = b.toName || ''; b.side = sd.name; } if (hash) b.hash2 = hash; return b; };
     const pages = async (fn, what) => { const out = []; for (let p = 0; p < opt.maxPages; p++) { const {items, total} = await fn(p); out.push(...items); const last = items[items.length - 1];
       if (!items.length || out.length >= total) break; const ts = last?.indexer?.blockTime; if (opt.from && ts && ts < +opt.from) break;
-      if (p === opt.maxPages - 1 && ts) { const c = new Date(ts); if (!cutoff || c > cutoff) cutoff = c; log(`   ⚠ ${sd.name} ${what}: page limit reached.`, 'w'); } await sleep(150); } return out; };
+      if (p === opt.maxPages - 1 && ts) { const c = new Date(ts); if (!cutoff || c > cutoff) cutoff = c; (opt.log || log)(`   ⚠ ${sd.name} ${what}: page limit reached.`, 'w'); } await sleep(150); } return out; };
     // 1. signed transactions (method, success, fee from their events)
     const exts = await pages(async p => { const j = await getJSON(`${sd.api}/accounts/${a}/extrinsics?page=${p}&page_size=100`); return {items: j.items || [], total: +j.total || 0}; }, 'transactions');
     for (const x of exts) {
@@ -1776,7 +1776,7 @@ async function fetchStatescan(chain, a, opt) {
       const b = mk(x.indexer, x.hash); b.from = a; b.initKnown = true; b.ok = x.isSuccess !== false; b.method = `${x.section}.${x.method}`;
       b.toName = SUB_LABEL[x.section] || ''; if (x.section === 'utility') { const inner = JSON.stringify(x.args || '').match(/"section":"(\w+)"/); if (inner && SUB_LABEL[inner[1]]) b.toName = SUB_LABEL[inner[1]]; }
       if (feeLookups < 600) {
-        feeLookups++; if (feeLookups % 50 === 0) log(`   ${chain.name}: reading fees… ${feeLookups}`);
+        feeLookups++; if (feeLookups % 50 === 0) (opt.log || log)(`   ${chain.name}: reading fees… ${feeLookups}`);
         try {
           const evs = await getJSON(`${sd.api}/extrinsics/${x.indexer.blockHeight}-${x.indexer.extrinsicIndex}/events`); const list = evs.items || evs || [];
           const fe = list.find(e => e.method === 'TransactionFeePaid' && evArg(e, 'who') === a);
@@ -1794,7 +1794,7 @@ async function fetchStatescan(chain, a, opt) {
           }
           await sleep(80);
         } catch (e) {}
-      } else if (feeLookups === 600) { feeLookups++; log(`   ${chain.name}: more than 600 transactions — fees after the first 600 are not read.`, 'w'); }
+      } else if (feeLookups === 600) { feeLookups++; (opt.log || log)(`   ${chain.name}: more than 600 transactions — fees after the first 600 are not read.`, 'w'); }
     }
     // 2. native transfers
     const trs = await pages(async p => { const j = await getJSON(`${sd.api}/accounts/${a}/transfers?page=${p}&page_size=100`); return {items: j.items || [], total: +j.total || 0}; }, 'transfers');
@@ -1819,7 +1819,7 @@ async function fetchStatescan(chain, a, opt) {
     // 3. tokens on Asset Hub (USDt, USDC, bridged assets)
     if (sd.assets) for (const kind of ['assetTransfers', 'foreignAssetTransfers']) {
       const list = await pages(async p => { const d = await gqlPost(sd.gql, `query($a:String,$o:Int!,$l:Int!){ ${kind}(address:$a, offset:$o, limit:$l) { total transfers { from to balance assetId indexer { blockHeight blockTime extrinsicIndex eventIndex } } } }`, {a, o: p * 100, l: 100});
-        return {items: d[kind].transfers || [], total: +d[kind].total || 0}; }, 'token transfers').catch(e => { log(`   ${sd.name} tokens: ${e.message.slice(0, 80)}`, 'w'); return []; });
+        return {items: d[kind].transfers || [], total: +d[kind].total || 0}; }, 'token transfers').catch(e => { (opt.log || log)(`   ${sd.name} tokens: ${e.message.slice(0, 80)}`, 'w'); return []; });
       for (const t of list) {
         if (!inRange(t.indexer.blockTime)) continue;
         const id = String(t.assetId);
@@ -1833,7 +1833,7 @@ async function fetchStatescan(chain, a, opt) {
     }
     // 4. staking rewards (one row each — the time sets the cost basis)
     const rw = await pages(async p => { const d = await gqlPost(sd.gql, `query($a:String,$o:Int!,$l:Int!){ stakingRewards(address:$a, offset:$o, limit:$l) { total items { amount era validator dest indexer { blockHeight blockTime eventIndex extrinsicIndex } } } }`, {a, o: p * 100, l: 100});
-      return {items: d.stakingRewards.items || [], total: +d.stakingRewards.total || 0}; }, 'staking rewards').catch(e => { log(`   ${sd.name} rewards: ${e.message.slice(0, 80)}`, 'w'); return []; });
+      return {items: d.stakingRewards.items || [], total: +d.stakingRewards.total || 0}; }, 'staking rewards').catch(e => { (opt.log || log)(`   ${sd.name} rewards: ${e.message.slice(0, 80)}`, 'w'); return []; });
     for (const r of rw) {
       if (!inRange(r.indexer.blockTime) || subBig(r.amount) === 0n || payoutSeen.has(`${sd.tag}:${r.indexer.blockHeight}:${subBig(r.amount)}`)) continue; // already a row from its payout transfer
       const b = bucket(map, `${sd.tag}:reward-${r.indexer.blockHeight}-${r.indexer.eventIndex}`); b.ts = new Date(r.indexer.blockTime); b.url = `${sd.site}/#/events/${r.indexer.blockHeight}-${r.indexer.eventIndex}`;
@@ -1843,7 +1843,7 @@ async function fetchStatescan(chain, a, opt) {
     }
   }
   const out = [...map.values()].filter(b => b.ts).map(b => { if (b.hash2) { b.url = b.url; b.hash = b.hash2; } else if (/^(relay|ah):/.test(b.hash)) b.hash = b.hash.replace(/^relay:/, 'relay-').replace(/^ah:/, 'assethub-'); return b; });
-  return trimToCutoff(out, cutoff);
+  return trimToCutoff(out, cutoff, opt);
 }
 
 /* ---------- Other Substrate chains (Subscan — free API key) ---------- */
@@ -1882,7 +1882,7 @@ async function fetchSubscan(chain, a, opt) {
   const pages = async (path, listKey, what, extra = {}) => { const out = [];
     for (let p = 0; p < opt.maxPages; p++) { const d = await subscanPost(net, path, {address: a, row: 100, page: p, ...extra}, key); const list = (d && (d[listKey] || d.list)) || []; out.push(...list);
       if (list.length < 100) break; const ts = (list[list.length - 1].block_timestamp || 0) * 1000; if (opt.from && ts < +opt.from) break;
-      if (p === opt.maxPages - 1) { const c = new Date(ts); if (!cutoff || c > cutoff) cutoff = c; log(`   ⚠ ${chain.name} ${what}: page limit reached.`, 'w'); } await sleep(250); }
+      if (p === opt.maxPages - 1) { const c = new Date(ts); if (!cutoff || c > cutoff) cutoff = c; (opt.log || log)(`   ⚠ ${chain.name} ${what}: page limit reached.`, 'w'); } await sleep(250); }
     return out; };
   const exts = await pages('/api/v2/scan/extrinsics', 'extrinsics', 'transactions');
   for (const x of exts) {
@@ -1904,14 +1904,14 @@ async function fetchSubscan(chain, a, opt) {
   }
   let rw = [];
   try { rw = await pages('/api/v2/scan/account/reward_slash', 'list', 'staking rewards', {category: 'Reward'}); }
-  catch (e) { try { rw = await pages('/api/scan/account/reward_slash', 'list', 'staking rewards', {category: 'Reward'}); } catch (e2) { log(`   ${chain.name} rewards: ${e2.message.slice(0, 80)}`, 'w'); } }
+  catch (e) { try { rw = await pages('/api/scan/account/reward_slash', 'list', 'staking rewards', {category: 'Reward'}); } catch (e2) { (opt.log || log)(`   ${chain.name} rewards: ${e2.message.slice(0, 80)}`, 'w'); } }
   for (const r of rw) {
     const ts = r.block_timestamp * 1000; if (!inRange(ts) || /slash/i.test(r.event_id || '')) continue;
     const b = bucket(map, `reward-${r.event_index || r.extrinsic_hash || ts}`); b.ts = new Date(ts); b.url = `https://${net}.subscan.io/account/${a}?tab=reward`;
     b.preRows = [{type: 'Staking', cat: 'Staking Rewards', buy: natLeg(chain, 'in', units(String(r.amount || '0'), dec), r.validator_stash || r.stash || ''), sell: null, lp: '',
       comment: `${chain.name} staking reward${r.era != null ? ' for era ' + r.era : ''}${r.module_id ? ` (${r.module_id}.${r.event_id})` : ''}.`}];
   }
-  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff);
+  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff, opt);
 }
 
 /* ---------- XPR Network (Hyperion history API used by explorer.xprnetwork.org) ---------- */
@@ -1981,8 +1981,8 @@ async function fetchXpr(chain, addr, opt) {
   // contracts are then internal movements, kept out of the Excel file by default.
   const internal = new Set();
   const fills = [];
-  try { fills.push(...await xprMetalXTrades(addr, opt)); internal.add('dex'); } catch (e) { log(`   ⚠ Metal X trade history unavailable (${e.message.slice(0, 60)}) — its orders show as deposits/withdrawals`, 'w'); }
-  try { fills.push(...await xprAlcorTrades(addr, opt)); internal.add('alcor'); } catch (e) { log(`   ⚠ Alcor trade history unavailable (${e.message.slice(0, 60)}) — its orders show as deposits/withdrawals`, 'w'); }
+  try { fills.push(...await xprMetalXTrades(addr, opt)); internal.add('dex'); } catch (e) { (opt.log || log)(`   ⚠ Metal X trade history unavailable (${e.message.slice(0, 60)}) — its orders show as deposits/withdrawals`, 'w'); }
+  try { fills.push(...await xprAlcorTrades(addr, opt)); internal.add('alcor'); } catch (e) { (opt.log || log)(`   ⚠ Alcor trade history unavailable (${e.message.slice(0, 60)}) — its orders show as deposits/withdrawals`, 'w'); }
   for (const f of fills) {
     if (opt.from && f.ts < opt.from) continue;
     const b = bucket(map, f.key); b.hash = f.trx; b.ts = f.ts; b.ok = true; b.fee = 0; b.from = addr; b.url = 'https://explorer.xprnetwork.org/transaction/' + f.trx;
@@ -1997,7 +1997,7 @@ async function fetchXpr(chain, addr, opt) {
     b.preRows = (b.preRows || []).concat(inner.map(l => ({type: l.dir === 'out' ? 'Withdrawal' : 'Deposit', cat: 'Internal - DEX order funds', buy: l.dir === 'in' ? l : null, sell: l.dir === 'out' ? l : null, lp: '', internal: true,
       comment: `${l.dir === 'out' ? 'Sent' : 'Got back'} ${legStr(l)} ${l.dir === 'out' ? 'to' : 'from'} ${XPR_NAMES[l.cp] || l.cp} order book (${b.typesText}). The trade itself is recorded from the exchange's fill history, so this row is left out of the Excel file unless you tick "Include internal DEX order movements".`})));
   }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 async function xprMetalXTrades(addr, opt) {
   const B = 'https://dex.api.mainnet.metalx.com/dex/v1';
@@ -2101,7 +2101,7 @@ async function fetchMoralis(chain, addr, opt) {
       if (l.dir === 'in') { l.spam = true; b.flags.push(`Moralis labels ${l.cp.slice(0, 10)}… as "${l.cpName}"`); } else b.scamTo = l.cp;
     }
   }
-  return trimToCutoff([...map.values()], cutoff);
+  return trimToCutoff([...map.values()], cutoff, opt);
 }
 
 /* ---------- Bittensor / TAO (Taostats API; needs a Taostats API key) ---------- */
@@ -2156,7 +2156,7 @@ async function fetchTao(chain, addr, opt) {
   const se = await taoPages(`/subnets/stake-events?coldkey=${addr}`, key, opt); take(se.cutoff);
   let hist = [];
   try { const hs = await taoPages(`/historic/stake-events?coldkey=${addr}`, key, opt); take(hs.cutoff); hist = hs.list; }
-  catch (e) { if (e.message === 'Stopped') throw e; log(`   ⚠ Bittensor pre-dTAO stake history unavailable (${e.message.slice(0, 60)})`, 'w'); }
+  catch (e) { if (e.message === 'Stopped') throw e; (opt.log || log)(`   ⚠ Bittensor pre-dTAO stake history unavailable (${e.message.slice(0, 60)})`, 'w'); }
   const events = [...hist.map(e => ({...e, old: true, netuid: 0})), ...se.list].sort((x, y) => new Date(x.timestamp) - new Date(y.timestamp));
   const partial = !!(cutoff || opt.from);
   const est = partial ? ' Estimate: earlier history was not loaded (page limit or From date), so part of this may be your own earlier stake coming back.' : '';
@@ -2211,8 +2211,8 @@ async function fetchTao(chain, addr, opt) {
       buy: stake ? aLeg('in', alpha) : tLeg('in', tao), sell: stake ? tLeg('out', tao) : aLeg('out', alpha), lp: '', fee: feeObj,
       comment: `${stake ? 'Staked' : 'Unstaked'} on subnet ${net} with validator ${who}: ${stake ? `${fmtNum(tao)} TAO → ${fmtNum(alpha)} ${aSym}` : `${fmtNum(alpha)} ${aSym} → ${fmtNum(tao)} TAO`}${e.alpha_price_in_tao ? ` (price ${(+e.alpha_price_in_tao).toPrecision(4)} TAO per alpha)` : ''}${e.slippage ? `, slippage ${e.slippage}` : ''}. In dTAO, subnet staking swaps TAO for the subnet's alpha token.`});
   }
-  if (taoStaked > EPS || Object.values(alphaHeld).some(v => v > EPS)) log(`   ℹ Still staked at the end of the period: ${fmtNum(taoStaked)} TAO${Object.entries(alphaHeld).filter(([, v]) => v > EPS).map(([n, v]) => `, ${fmtNum(v)} SN${n}-α`).join('')} (not counted as rewards until unstaked)`);
-  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff);
+  if (taoStaked > EPS || Object.values(alphaHeld).some(v => v > EPS)) (opt.log || log)(`   ℹ Still staked at the end of the period: ${fmtNum(taoStaked)} TAO${Object.entries(alphaHeld).filter(([, v]) => v > EPS).map(([n, v]) => `, ${fmtNum(v)} SN${n}-α`).join('')} (not counted as rewards until unstaked)`);
+  return trimToCutoff([...map.values()].filter(b => b.ts), cutoff, opt);
 }
 
 /* ---------- Exchange names for non-EVM counterparties ----------
@@ -2268,7 +2268,7 @@ const NONEVM_CHAINS = [
     via: a => /^[xyz]pub/.test(a) ? (HELPER ? 'Trezor Blockbook' : 'mempool.space (xpub addresses worked out in the browser)') : 'mempool.space',
     fetch: async (a, o) => {
       if (!/^[xyz]pub/.test(a)) return fetchEsplora(NONEVM_BY_ID.btc, 'https://mempool.space/api', a, o);
-      if (HELPER) { try { return await fetchXpub(NONEVM_BY_ID.btc, a, o); } catch (e) { log(`   Trezor Blockbook unavailable (${e.message.slice(0, 60)}) — working out the addresses in the browser instead.`, 'w'); } }
+      if (HELPER) { try { return await fetchXpub(NONEVM_BY_ID.btc, a, o); } catch (e) { (o.log || log)(`   Trezor Blockbook unavailable (${e.message.slice(0, 60)}) — working out the addresses in the browser instead.`, 'w'); } }
       return fetchXpubLocal(NONEVM_BY_ID.btc, a, o); }},
   {id: 'mina', name: 'Mina Protocol', code: 'MINA', native: 'MINA', family: 'mina', group: 'Other chains', def: true, label: 'Blockberry (Minascan) · free key · needs the local helper',
     txUrl: h => 'https://minascan.io/mainnet/tx/' + h,
