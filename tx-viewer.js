@@ -6,6 +6,7 @@
  *   wallets – [{wallet, chain, addr, rows, note}] for the Wallets sheet (optional)
  * Search filters while you type (hash, currency, type, category, wallet name, comments, chain, address);
  * dropdowns narrow by type, category, wallet, currency and group; "Date from / Date to" open a calendar.
+ * Every column header has an Excel-style filter menu: sort, search, tick the values to keep.
  * Buttons download every row, or only the rows that match, as an Excel file (excel-export.js).
  */
 (function () {
@@ -83,8 +84,8 @@
     return close;
   }
   // Column widths (px), Excel-style: compact by default, drag a header edge to resize, remembered in this browser.
-  const COL_W = {'Type': 105, 'Category': 170, 'Buy Amount': 95, 'Buy Currency': 80, 'Sell Amount': 95, 'Sell Currency': 80, 'Fee Amount': 85, 'Fee Currency': 70,
-    'Exchange/Wallet Name': 115, 'Comments': 260, 'Date': 140, 'Liquidity Pool Address': 110, 'Transaction Hash': 130, 'Chain': 95, 'Wallet Address': 130, 'Explorer Link': 60};
+  const COL_W = {'Type': 105, 'Category': 170, 'Buy Amount': 95, 'Buy Currency': 104, 'Sell Amount': 95, 'Sell Currency': 104, 'Fee Amount': 95, 'Fee Currency': 104,
+    'Exchange/Wallet Name': 148, 'Comments': 260, 'Date': 140, 'Liquidity Pool Address': 110, 'Transaction Hash': 130, 'Chain': 95, 'Wallet Address': 130, 'Explorer Link': 100};
   const W_KEY = 'cls_colw';
   const savedW = () => { try { return JSON.parse(localStorage.getItem(W_KEY) || '{}') || {}; } catch { return {}; } };
   const colW = c => { const s = savedW()[c]; return s >= 40 && s <= 1200 ? s : COL_W[c] || 110; };
@@ -215,7 +216,105 @@
 .txv-notice{margin:0 0 10px;padding:8px 10px;border-radius:7px;background:var(--rxBg);color:var(--ink);font-size:13px}
 .txv-empty{padding:24px;text-align:center;color:var(--mute,#5d6570)}
 .txv-hint{color:var(--mute,#5d6570);font-size:12px}
+.txv .txv-tbl thead th{padding-right:30px;white-space:normal;vertical-align:middle}
+.txv .txv-tbl thead th.cmh{white-space:nowrap}
+.txv button.txv-fb{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:17px;height:17px;padding:0;display:grid;place-items:center;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--mute);z-index:2}
+.txv button.txv-fb:hover,.txv button.txv-fb[aria-expanded="true"]{border-color:var(--acc);color:var(--acc)}
+.txv button.txv-fb.on{background:var(--acc);border-color:var(--acc);color:var(--accInk)}
+.txv-cf{width:280px;padding:6px;font-size:13px;display:flex;flex-direction:column;max-height:calc(100vh - 16px)}
+.txv-cf .cf-act{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:transparent;border-radius:6px;padding:6px 8px}
+.txv-cf .cf-act span{width:16px;text-align:center;color:var(--acc)}
+.txv-cf .cf-act:hover:not(:disabled){background:var(--hover)}
+.txv-cf .cf-act[aria-pressed="true"]{background:var(--chip);font-weight:700}
+.txv-cf .cf-act:disabled{opacity:.45;cursor:default}
+.txv-cf hr{border:0;border-top:1px solid var(--line);margin:5px 0;width:100%}
+.txv-cf .cf-q{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink);font:inherit}
+.txv-cf .cf-list{overflow:auto;height:220px;flex:0 1 auto;min-height:70px;border:1px solid var(--line);border-radius:7px;margin-top:6px;padding:3px}
+.txv-cf .cf-list label{display:flex;align-items:center;gap:7px;padding:3px 5px;border-radius:5px;cursor:pointer}
+.txv-cf .cf-list label:hover{background:var(--hover)}
+.txv-cf .cf-list input{flex:none;margin:0;width:15px;height:15px;accent-color:var(--acc)}
+.txv-cf .cf-list span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.txv-cf .cf-list small{color:var(--mute);font-variant-numeric:tabular-nums}
+.txv-cf .cf-note{margin:5px 4px 0;font-size:12px;color:var(--mute)}
+.txv-cf .tp-foot{justify-content:flex-end}
+.txv-cf .tp-foot .tp-done{margin-left:0}
+.txv-cf .tp-done:disabled{opacity:.45;cursor:not-allowed}
 `;
+
+  /* ---------- Excel-style column filters ---------- */
+  const ICON_DOWN = '<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><path d="M1 3h8L5 8z" fill="currentColor"/></svg>';
+  const ICON_FUNNEL = '<svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M1 1.5h10L7.2 6.2V11L4.8 9.6V6.2z" fill="currentColor"/></svg>';
+  const collator = new Intl.Collator('en', {numeric: true, sensitivity: 'base'});
+  // value a row is listed under in a column's menu: dates by month, explorer links by site, '' = (Blanks)
+  const cfKey = (x, c) => {
+    const v = x.r[c];
+    if (c === 'Date') return x.day.slice(0, 7);
+    if (v === '' || v == null) return '';
+    if (typeof v === 'number') return fmtNum(v);
+    if (c === 'Explorer Link') { try { return new URL(v).host; } catch {} }
+    return String(v).trim();
+  };
+  const cfLabel = (k, c) => k === '' ? '(Blanks)' : c === 'Date' ? `${MONTHS[+k.slice(5, 7) - 1]} ${k.slice(0, 4)}` : k;
+  const sortVal = (x, c) => c === 'Date' ? x.day : typeof x.r[c] === 'number' ? x.r[c] : String(x.r[c] ?? '').trim();
+  const cmpVal = (a, b) => typeof a === 'number' && typeof b === 'number' ? a - b : typeof a === 'number' ? -1 : typeof b === 'number' ? 1 : collator.compare(a, b);
+  const CF_MAX = 1000; // values drawn at once; the search box reaches the rest
+  /* items: [{k, label, n}] · sel: Set of kept values, or null when the column has no filter · onApply(Set | null) */
+  function openColFilter(btn, {col, kind, items, sel, sort, onSort, onApply}) {
+    document.querySelector('.txv-pick')?.remove(); hideTip();
+    const names = {num: ['Sort smallest to largest', 'Sort largest to smallest'], date: ['Sort oldest to newest', 'Sort newest to oldest'], text: ['Sort A to Z', 'Sort Z to A']}[kind];
+    const el = document.createElement('div'); el.className = 'txv-pick txv-cf'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', `Sort and filter ${col}`);
+    el.innerHTML = `<button type="button" class="cf-act" data-s="1" aria-pressed="${sort === 1}"><span>↑</span>${names[0]}</button>
+      <button type="button" class="cf-act" data-s="-1" aria-pressed="${sort === -1}"><span>↓</span>${names[1]}</button><hr>
+      <button type="button" class="cf-act cf-clear" ${sel ? '' : 'disabled'}><span>${ICON_FUNNEL}</span>Clear filter from ${esc(col)}</button><hr>
+      <input type="search" class="cf-q" placeholder="Search ${kind === 'date' ? 'month or year' : 'values'}…" aria-label="Search values in ${esc(col)}" autocomplete="off">
+      <div class="cf-list"></div><p class="cf-note" hidden></p>
+      <div class="tp-foot"><button type="button" class="tp-done">OK</button><button type="button" class="cf-cancel">Cancel</button></div>`;
+    document.body.appendChild(el); btn.setAttribute('aria-expanded', 'true');
+    const $p = c => el.querySelector(c);
+    const base = new Set(items.filter(i => !sel || sel.has(i.k)).map(i => i.k)); // ticks while the search box is empty
+    let ticks = base, list = items;
+    const sync = () => {
+      const n = list.reduce((a, i) => a + ticks.has(i.k), 0), all = $p('.cf-all');
+      if (all) { all.checked = n > 0 && n === list.length; all.indeterminate = n > 0 && n < list.length; }
+      $p('.tp-done').disabled = !n;
+    };
+    const draw = () => {
+      const q = $p('.cf-q').value.trim().toLowerCase();
+      $p('.cf-list').innerHTML = list.length ? `<label><input type="checkbox" class="cf-all"><span>${q ? '(Select all search results)' : '(Select all)'}</span></label>` +
+        list.slice(0, CF_MAX).map((i, n) => `<label title="${esc(i.label)}"><input type="checkbox" data-n="${n}"${ticks.has(i.k) ? ' checked' : ''}><span>${esc(i.label)}</span><small>${i.n.toLocaleString()}</small></label>`).join('') : '<p class="cf-note">No matching values.</p>';
+      const more = list.length > CF_MAX; $p('.cf-list + .cf-note').hidden = !more;
+      if (more) $p('.cf-list + .cf-note').textContent = `First ${CF_MAX.toLocaleString()} of ${list.length.toLocaleString()} values. Search to find the others.`;
+      sync();
+    };
+    // like Excel: searching ticks every match, and OK keeps only the ticked matches
+    $p('.cf-q').addEventListener('input', () => {
+      const q = $p('.cf-q').value.trim().toLowerCase();
+      list = q ? items.filter(i => i.label.toLowerCase().includes(q)) : items; ticks = q ? new Set(list.map(i => i.k)) : base; draw();
+    });
+    $p('.cf-list').addEventListener('change', e => {
+      if (e.target.classList.contains('cf-all')) { const on = e.target.checked; list.forEach(i => on ? ticks.add(i.k) : ticks.delete(i.k)); draw(); return; }
+      const k = list[+e.target.dataset.n].k; e.target.checked ? ticks.add(k) : ticks.delete(k); sync();
+    });
+    const place = () => { const r = btn.getBoundingClientRect(); el.style.maxHeight = Math.min(innerHeight - 16, Math.max(320, innerHeight - r.bottom - 12)) + 'px'; // shorten the list before covering the header
+      const w = el.offsetWidth, ht = el.offsetHeight;
+      el.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - ht - 8)) + 'px'; el.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + 'px'; };
+    const close = () => { el.remove(); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', key, true); removeEventListener('resize', place); };
+    const outside = e => { if (!el.contains(e.target) && !btn.contains(e.target)) close(); };
+    const apply = () => {
+      const keep = list.filter(i => ticks.has(i.k)).map(i => i.k); if (!keep.length) return;
+      close(); onApply(keep.length === items.length ? null : new Set(keep)); btn.focus({preventScroll: true});
+    };
+    const key = e => {
+      if (!el.isConnected) return close();
+      if (e.key === 'Escape') { e.stopPropagation(); close(); btn.focus({preventScroll: true}); }
+      else if (e.key === 'Enter' && e.target.matches?.('.txv-cf input')) { e.preventDefault(); apply(); }
+    };
+    el.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { close(); onSort(+b.dataset.s); });
+    $p('.cf-clear').onclick = () => { close(); onApply(null); };
+    $p('.tp-done').onclick = apply; $p('.cf-cancel').onclick = close;
+    draw(); place(); $p('.cf-q').focus({preventScroll: true});
+    document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', key, true); addEventListener('resize', place);
+  }
 
   function injectCss() { if (document.getElementById('txv-css')) return; const s = document.createElement('style'); s.id = 'txv-css'; s.textContent = CSS; document.head.appendChild(s); }
 
@@ -375,7 +474,7 @@
         m.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap'; document.body.appendChild(m);
         let w = 0;
         [th, ...[...tbl.tBodies[0].rows].slice(0, 400).map(tr => tr.cells[i])].forEach(c => { if (!c) return; const cs = getComputedStyle(c); m.style.font = cs.font; m.textContent = c === th ? tbl._rzCols[i] : c.textContent; w = Math.max(w, m.offsetWidth); });
-        m.remove(); setW(i, w + (tbl._rzCols[i] === 'Comments' ? 110 : 30)); save();
+        m.remove(); setW(i, w + (tbl._rzCols[i] === 'Comments' ? 120 : 40)); save();
       });
     }
     return {reset: () => { colEls().forEach((el, i) => { el.style.width = defW(tbl._rzCols[i]) + 'px'; }); fit(); try { localStorage.removeItem(W_KEY); } catch {} }};
@@ -435,6 +534,8 @@
     const chainOpts = '<option value="">All blockchains</option>' + lists.chain.map(c => `<option value="${esc(c)}">${esc(c)} (${chainN[c].toLocaleString()})</option>`).join('');
     const opt = (arr, all) => `<option value="">${all}</option>` + arr.map(v => `<option>${esc(v)}</option>`).join('');
 
+    const fbtn = (c, i) => `<button type="button" class="txv-fb" data-f="${i}" aria-haspopup="dialog" aria-expanded="false" aria-label="Sort and filter ${esc(c)}">${ICON_DOWN}</button>`;
+
     const back = document.createElement('div'); back.className = 'txv-back';
     back.innerHTML = `<div class="txv" role="dialog" aria-modal="true" aria-labelledby="txv-title">
   <div class="txv-head"><h2 id="txv-title">${esc(title)}</h2>
@@ -463,16 +564,17 @@
     <p class="txv-hint" id="txv-dupnote" hidden>Showing rows that share a transaction hash, grouped together. Some are normal — one transaction can give several rows (e.g. a swap plus its fee, or a multi-token transfer). Look for groups where the same amount and currency appear twice: those are real duplicates.</p>
     <h3 class="txv-toth">Totals <span class="txv-hint" style="text-transform:none;letter-spacing:0">— of the rows shown; click a number to show those rows</span><button type="button" class="link" id="txv-tottoggle" aria-expanded="true" aria-controls="txv-matwrap">Hide</button></h3>
     <div class="txv-wrap txv-matwrap" id="txv-matwrap"><table class="txv-mat" id="txv-mat"></table></div>
-    <h3 class="txv-toth">Transactions <span class="txv-legend"><span class="txv-pill rx">Received</span><span class="txv-pill tx">Sent</span><span class="txv-pill tr">Trade</span><span class="txv-pill fee">Fee only</span></span><span class="txv-hint" style="text-transform:none;letter-spacing:0">Hover a cell to see all of it · drag a column edge to resize · double-click an edge to fit</span><button type="button" class="link" id="txv-rzreset" title="Put every column back to its starting width">Reset column widths</button></h3>
-    <div class="txv-wrap txv-tbl" id="txv-tblwrap"><table><thead><tr>${cols.map((c, i) => c === 'Comments' ? `<th class="cmh" data-i="${i}" title="Comments">Comments <button type="button" class="txv-eye" id="txv-eye" aria-pressed="false" title="Show all comments in full"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Show all</span></button></th>` : `<th data-i="${i}" title="${esc(c)}">${esc(c)}</th>`).join('')}</tr></thead><tbody id="txv-tbody"></tbody></table></div>
+    <h3 class="txv-toth">Transactions <span class="txv-legend"><span class="txv-pill rx">Received</span><span class="txv-pill tx">Sent</span><span class="txv-pill tr">Trade</span><span class="txv-pill fee">Fee only</span></span><span class="txv-hint" style="text-transform:none;letter-spacing:0">Click ▾ in a header to sort or filter · hover a cell to see all of it · drag a column edge to resize · double-click an edge to fit</span><button type="button" class="link" id="txv-rzreset" title="Put every column back to its starting width">Reset column widths</button></h3>
+    <div class="txv-wrap txv-tbl" id="txv-tblwrap"><table><thead><tr>${cols.map((c, i) => c === 'Comments' ? `<th class="cmh" data-i="${i}" title="Comments">Comments <button type="button" class="txv-eye" id="txv-eye" aria-pressed="false" title="Show all comments in full"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>Show all</span></button>${fbtn(c, i)}</th>` : `<th data-i="${i}" title="${esc(c)}">${esc(c)}${fbtn(c, i)}</th>`).join('')}</tr></thead><tbody id="txv-tbody"></tbody></table></div>
     <div class="txv-bar"><span class="txv-hint" id="txv-more-note"></span><button class="sec" id="txv-more" hidden>Show more</button></div>
   </div></div>`;
     (mount || document.body).appendChild(back);
     const q = id => back.querySelector('#txv-' + id);
     const F = {q: q('q'), type: q('type'), cat: q('cat'), wal: q('wal'), chain: q('chain'), cur: q('cur'), grp: q('grp'), ex: q('ex'), from: q('from'), to: q('to')};
     let shown = PAGE, current = data, dupOnly = false;
+    const colF = new Map(); let sortBy = null; // header menus: column → Set of kept values; {col, dir}
 
-    function filter() {
+    function filter(skipCol) {
       const words = F.q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const exSel = F.ex.value, t = F.type.value, c = F.cat.value, w = F.wal.value, ch = F.chain.value, g = F.grp.value;
       const cuQ = F.cur.value.trim().toLowerCase(), cuExact = cuQ && curSet.has(cuQ);
@@ -492,8 +594,13 @@
         if (from && (!x.day || x.day < from)) return false;
         if (to && (!x.day || x.day > to)) return false;
         for (const wd of words) if (!x.hay.includes(wd)) return false;
+        for (const [col, keep] of colF) if (col !== skipCol && !keep.has(cfKey(x, col))) return false;
         return true;
       });
+      if (sortBy && skipCol === undefined) { // blanks always last, like Excel
+        const {col, dir} = sortBy, v = new Map(out.map(x => [x, sortVal(x, col)]));
+        out.sort((a, b) => { const p = v.get(a), q = v.get(b); return p === '' || q === '' ? (p === '') - (q === '') : dir * cmpVal(p, q); });
+      }
       if (dupOnly) { const first = {}; out.forEach((x, i) => { if (!(x.h in first)) first[x.h] = i; }); out.sort((a, b) => first[a.h] - first[b.h]); }
       return out;
     }
@@ -526,7 +633,7 @@
         }
         if (typeof v === 'number') return `<td class="num">${fmtNum(v)}</td>`;
         return c === 'Comments' ? `<td class="cm">${hl(v, words)}</td>` : `<td>${hl(v, words)}</td>`;
-      }).join('') + '</tr>'; }).join('') : `<tr><td colspan="${cols.length}" class="txv-empty">No matching transactions. Try fewer words or clear a box.</td></tr>`;
+      }).join('') + '</tr>'; }).join('') : `<tr><td colspan="${cols.length}" class="txv-empty">No matching transactions. Try fewer words, or clear a box or a column filter.</td></tr>`;
       const more = current.length - show.length;
       q('more').hidden = more <= 0; q('more').textContent = `Show ${Math.min(more, PAGE * 5).toLocaleString()} more`;
       q('more-note').textContent = more > 0 ? `Showing ${show.length.toLocaleString()} of ${current.length.toLocaleString()} rows; more load as you scroll the table. Downloads always include all of them.` : (current.length > 12 ? 'Click a comment to see all of it.' : '');
@@ -534,13 +641,37 @@
 
     function update() {
       current = filter(); shown = PAGE;
-      const any = dupOnly || Object.values(F).some(el => el.value);
+      const any = dupOnly || colF.size > 0 || Object.values(F).some(el => el.value);
       q('count').innerHTML = any ? `${current.length.toLocaleString()} matching <small>of ${data.length.toLocaleString()} transactions</small>` : `${data.length.toLocaleString()} transactions <small>— type or pick something to narrow them down</small>`;
-      const btn = back.querySelector('[data-dl="some"]'); btn.disabled = !current.length || !any; btn.textContent = `Download these results (${current.length.toLocaleString()})`;
-      q('clear').hidden = !any;
+      const btn = back.querySelector('[data-dl="some"]'); btn.disabled = !current.length || !(any || sortBy); btn.textContent = `Download these results (${current.length.toLocaleString()})`;
+      q('clear').hidden = !(any || sortBy); syncHeads();
       renderMatrix(); renderRows(); q('tblwrap').scrollTop = 0;
     }
 
+    function syncHeads() {
+      back.querySelectorAll('.txv-fb').forEach(b => {
+        const c = cols[+b.dataset.f], f = colF.has(c), s = sortBy?.col === c ? sortBy.dir : 0;
+        b.classList.toggle('on', f || !!s);
+        b.innerHTML = f ? ICON_FUNNEL : s ? (s > 0 ? '↑' : '↓') : ICON_DOWN;
+        b.title = [f ? `Filtered: ${colF.get(c).size.toLocaleString()} value${colF.get(c).size === 1 ? '' : 's'} kept` : '', s ? `Sorted ${s > 0 ? 'ascending' : 'descending'}` : ''].filter(Boolean).join(' · ') || 'Sort and filter';
+        b.closest('th').setAttribute('aria-sort', s ? (s > 0 ? 'ascending' : 'descending') : 'none');
+      });
+    }
+    back.querySelectorAll('.txv-fb').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      if (b.getAttribute('aria-expanded') === 'true' && document.querySelector('.txv-cf')) { document.dispatchEvent(new MouseEvent('mousedown')); return; }
+      const c = cols[+b.dataset.f], found = new Map(); let nums = 0, texts = 0;
+      filter(c).forEach(x => { // only values left by the other filters, like Excel
+        const k = cfKey(x, c), v = x.r[c], it = found.get(k);
+        if (it) it.n++; else found.set(k, {k, label: cfLabel(k, c), n: 1, v: c === 'Date' || c === 'Explorer Link' ? k : sortVal(x, c)});
+        if (k !== '') typeof v === 'number' ? nums++ : texts++;
+      });
+      const items = [...found.values()].sort((a, b) => a.k === '' || b.k === '' ? (a.k === '') - (b.k === '') : c === 'Date' ? cmpVal(b.v, a.v) : cmpVal(a.v, b.v));
+      openColFilter(b, {col: c, kind: c === 'Date' ? 'date' : nums > texts ? 'num' : 'text', items, sel: colF.get(c) || null, sort: sortBy?.col === c ? sortBy.dir : 0,
+        onSort: dir => { sortBy = {col: c, dir}; update(); },
+        onApply: keep => { keep ? colF.set(c, keep) : colF.delete(c); update(); }});
+    });
+    q('tblwrap').addEventListener('scroll', () => document.querySelector('.txv-cf') && document.dispatchEvent(new MouseEvent('mousedown')));
     let timer; F.q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(update, 80); });
     ['type', 'cat', 'wal', 'chain', 'grp', 'ex'].forEach(k => F[k].addEventListener('change', update));
     let curTimer; F.cur.addEventListener('input', () => { clearTimeout(curTimer); curTimer = setTimeout(update, 120); });
@@ -556,7 +687,7 @@
     q('body').addEventListener('scroll', () => document.querySelector('.txv-pick')?.remove());
     const setDup = on => { dupOnly = on; q('dup').setAttribute('aria-pressed', on); q('dup').classList.toggle('on', on); q('dupnote').hidden = !on; };
     q('dup').onclick = () => { setDup(!dupOnly); update(); };
-    q('clear').onclick = () => { Object.values(F).forEach(el => el.value = ''); setDup(false); update(); F.q.focus(); };
+    q('clear').onclick = () => { Object.values(F).forEach(el => el.value = ''); colF.clear(); sortBy = null; setDup(false); update(); F.q.focus(); };
     const setTot = open => { q('matwrap').hidden = !open; q('tottoggle').textContent = open ? 'Hide' : 'Show'; q('tottoggle').setAttribute('aria-expanded', open); try { localStorage.setItem('cls_totals', open ? '1' : '0'); } catch {} };
     q('tottoggle').onclick = () => setTot(q('matwrap').hidden);
     try { if (localStorage.getItem('cls_totals') === '0') setTot(false); } catch {}
