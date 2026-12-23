@@ -43,3 +43,15 @@ API keys
 Keys typed into the classifier (Helius, Blockscout PRO, Etherscan ...) stay in that person's browser
 ("Remember keys" uses the browser's own storage). Requests for the four helper hosts pass through the
 web app's server unchanged and are never stored.
+
+Update (Dec 4, 2026): counts go back to the database
+-----------------------------------------------------
+webapp-bridge.js now sends each wallet's counts back to the web app after "② Fetch & classify"
+(only when the classifier is open inside the web app):
+  per address and chain: transactions (unique hashes in the date range), DeFi and NFT transactions,
+  years with activity, first and last date, and whether the page limit was hit.
+The database saves them on the matching wallet (each wallet counts only its own chain) and offers
+"Add BASE_xxxxxx, ARB_xxxxxx…" for the other chains the address was active on.
+Nothing else is sent: no API keys, no transaction details.
+To publish: upload the new webapp-bridge.js and evm-tx-classifier.html (it now loads webapp-bridge.js?v=4)
+to the same GitHub folder as before.
